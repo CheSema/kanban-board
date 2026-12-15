@@ -94,7 +94,8 @@ class IntakeTest(unittest.TestCase):
             "priv-90002": ("fix", "P2", "new"), "ch-5": ("fix", "P2", "new"), "ch-6": ("feature", "P2", "new"),
             "priv-90003": ("crash", "P1", "new"), "priv-90004": ("crash", "P1", "new"), "ch-9": ("crash", "P1", "new"),
             "priv-90005": ("security", "P0", "new"), "priv-90006": ("fix", "P2", "new"), "ch-10": ("fix", "P2", "new"),
-            "rev-7": ("review", "P1", "new"), "rev-priv-8": ("review", "P1", "new")})
+            # A review requested from the user is theirs to do: "to-review", not the triage column (user, 2026-12-15).
+            "rev-7": ("review", "P1", "to-review"), "rev-priv-8": ("review", "P1", "to-review")})
         c = self.cards()["rev-7"]
         self.assertEqual((c.source, c.updated_by), (f"{GH}/app/pull/7", "refresher"))
         self.assertIn("review", c.body)

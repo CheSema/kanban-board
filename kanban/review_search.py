@@ -8,7 +8,8 @@ live in the local file review-interests.json, because the board cannot read that
 The search takes open, non-draft PRs not by the user and not by robots, created since the first run,
 that no other person has reviewed yet. Bot reviews (the AI review bot reviews almost every PR) do not
 count, so GitHub's `review:none` cannot be used. A suggested card that is still in "new" or
-"to-review" moves to "taken" when another person reviews the PR, or when the PR merges or closes.
+"to-review" moves to "taken" when another person reviews the PR. A review card in these stages,
+suggested or requested, moves to "done" when its PR merges or closes: no review is needed.
 """
 import fcntl
 import json
@@ -23,6 +24,7 @@ from kanban.fsutil import atomic_write
 from kanban.intake import _GH_NUMBER, _GH_REPO, _error_text, clean_title, norm_url
 from kanban.model import Card, CardError
 from kanban.paths import Paths
+from kanban.prstatus import is_pr_url
 from kanban.store import ConflictError, Store
 
 INTERVAL = timedelta(hours=1)
@@ -139,7 +141,8 @@ class ReviewSearch:
                     result = self._run(now)
                     return result
                 except Exception as e:
-                    result = {"created": [], "taken": [], "errors": [f"review search stopped: {_error_text(e)}"]}
+                    result = {"created": [], "taken": [], "closed": [],
+                              "errors": [f"review search stopped: {_error_text(e)}"]}
                     raise
                 finally:
                     # Recorded whatever happened: a failing search waits for the next hour, it does not loop.
@@ -155,6 +158,8 @@ class ReviewSearch:
         detail = f"{len(result['created'])} suggested" + (f": {', '.join(result['created'])}" if result["created"] else "")
         if result["taken"]:
             detail += f"; taken by others: {', '.join(result['taken'])}"
+        if result.get("closed"):
+            detail += f"; PR merged or closed: {', '.join(result['closed'])}"
         if result["errors"]:
             detail += "; " + "; ".join(result["errors"])
         return {"time": iso_now(now), "what": "reviews", "card": None, "result": "errors" if result["errors"] else "ok",
@@ -251,37 +256,41 @@ class ReviewSearch:
             seen.add(url)
             created.append(card_id)
         self.state["seen"] = sorted(seen)
-        taken = self._sweep(interests, now, errors)
-        return {"created": created, "taken": taken, "errors": errors}
+        taken, closed = self._sweep(interests, now, errors)
+        return {"created": created, "taken": taken, "closed": closed, "errors": errors}
 
-    def _sweep(self, interests: Interests, now: datetime, errors: list) -> list:
-        """Move suggested cards that nobody started to "taken" when someone else got there first."""
-        taken = []
+    def _sweep(self, interests: Interests, now: datetime, errors: list) -> tuple:
+        """Review cards that nobody started (in "new" or "to-review"), when the review is no longer the
+        user's to do. Returns (taken, closed):
+        - a suggested review that a colleague reviewed moves to "taken" (a requested one stays: the
+          request to the user still stands);
+        - a review, suggested or requested, whose PR merged or closed moves to "done": no review is needed."""
+        taken, closed = [], []
         for card, _ in self.store.load_all().cards:
-            if card.origin != "suggested" or card.stage not in OPEN_STAGES or not card.source:
+            if card.kind != "review" or card.stage not in OPEN_STAGES or not card.source or not is_pr_url(card.source):
                 continue
             try:
                 data = json.loads(self.gh(["pr", "view", card.source, "--json", "state,author,reviews"]))
             except Exception as e:
                 errors.append(f"{card.id}: {_error_text(e)}")
                 continue
-            others = self._other_reviewers(data, interests)
             state = data.get("state", "")
+            others = self._other_reviewers(data, interests) if card.origin == "suggested" else []
             if state in ("MERGED", "CLOSED"):
-                reason = f"the PR is {state.lower()}"
+                stage, note, moved = "done", f"Closed {now.date().isoformat()}: the PR is {state.lower()}; no review from you.", closed
             elif others:
-                reason = f"reviewed by {', '.join(others)}"
+                stage, note, moved = "taken", f"Taken {now.date().isoformat()}: reviewed by {', '.join(others)}.", taken
             else:
                 continue
 
-            def to_taken(c, reason=reason):
-                new = actions.move(c, "taken")
-                new.body = new.body.rstrip("\n") + f"\nTaken {now.date().isoformat()}: {reason}.\n"
+            def move(c, stage=stage, note=note):
+                new = actions.move(c, stage)
+                new.body = new.body.rstrip("\n") + f"\n{note}\n"
                 return new
             try:
-                actions.mutate(self.store, card.id, to_taken, now, by="refresher")
+                actions.mutate(self.store, card.id, move, now, by="refresher")
             except (CardError, ValueError, ConflictError) as e:
                 errors.append(f"{card.id}: {e}")
                 continue
-            taken.append(card.id)
-        return taken
+            moved.append(card.id)
+        return taken, closed

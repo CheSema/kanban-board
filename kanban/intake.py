@@ -64,6 +64,7 @@ class _Item:
     id_base: str
     body: str
     updated: Optional[datetime]
+    stage: str = "new"   # the triage column; a review requested from the user goes to "to-review"
 
 
 def clean_title(text: str) -> str:
@@ -120,7 +121,7 @@ def _github_review(raw: dict) -> _Item:
     prefix = "rev" if repo == cfg.default_repo else f"rev-{cfg.id_prefix(repo)}"
     # A review requested from the user: P1, above every suggested review (user, 2026-12-14).
     return _Item(raw["url"], raw["title"], "review", "P1", f"{prefix}-{number}",
-                 "New from GitHub: your review is requested.\n", _parse_time(raw.get("updatedAt")))
+                 "New from GitHub: your review is requested.\n", _parse_time(raw.get("updatedAt")), stage="to-review")
 
 
 def _agent_item(raw: dict) -> _Item:
@@ -254,7 +255,7 @@ class Intake:
                     continue
                 title = clean_title(item.title)
                 card_id = self._unique_id(item.id_base, title)
-                card = Card(id=card_id, title=title, kind=item.kind, stage="new", priority=item.priority,
+                card = Card(id=card_id, title=title, kind=item.kind, stage=item.stage, priority=item.priority,
                             dir=config.get().default_dir, links=[], sessions=[], created=stamp, updated=stamp, body=item.body,
                             source=item.url, updated_by="refresher")
                 try:

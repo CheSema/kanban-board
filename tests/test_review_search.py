@@ -95,7 +95,7 @@ class ReviewSearchTest(unittest.TestCase):
         self.now += timedelta(minutes=1)
         self.assertTrue(self.search().due())
 
-    def test_suggested_card_taken_when_someone_else_reviews_or_the_pr_closes(self):
+    def test_taken_when_a_colleague_reviews_and_done_when_the_pr_merges_or_closes(self):
         self.store.save(make_card(id="r1", kind="review", stage="new", source=f"{GH}/app/pull/11",
                                   origin="suggested"), None)
         self.store.save(make_card(id="r2", kind="review", stage="to-review", source=f"{GH}/app/pull/12",
@@ -112,13 +112,20 @@ class ReviewSearchTest(unittest.TestCase):
         self.prs[f"{GH}/app/pull/12"] = {"state": "CLOSED", "author": {"login": "dev"}, "reviews": []}
         self.prs[f"{GH}/app/pull/15"] = {"state": "OPEN", "author": {"login": "dev"},
                                                 "reviews": [{"author": {"login": "review-bot"}}]}
+        self.store.save(make_card(id="r6", kind="review", stage="new", source=f"{GH}/app/pull/16"), None)   # requested
+        self.prs[f"{GH}/app/pull/16"] = {"state": "OPEN", "author": {"login": "dev"},
+                                         "reviews": [{"author": {"login": "colleague"}}]}
         result = self.search().run()
-        self.assertEqual(sorted(result["taken"]), ["r1", "r2"])
+        # "taken" is only for a review a colleague took (user, 2026-12-15); a merged or closed PR needs no review.
+        self.assertEqual((sorted(result["taken"]), sorted(result["closed"])), (["r1"], ["r2", "r4"]))
         c = self.cards()
         self.assertEqual({k: v.stage for k, v in c.items()},
-                         {"r1": "taken", "r2": "taken", "r3": "reviewing", "r4": "new", "r5": "new"})
+                         {"r1": "taken", "r2": "done", "r3": "reviewing", "r4": "done", "r5": "new", "r6": "new"})
         self.assertIn("Taken 2026-12-14: reviewed by colleague.", c["r1"].body)
-        self.assertIn("the PR is closed", c["r2"].body)
+        self.assertIn("Closed 2026-12-14: the PR is closed; no review from you.", c["r2"].body)
+        self.assertIn("Closed 2026-12-14: the PR is merged; no review from you.", c["r4"].body)   # a requested review too
+        from kanban import activity
+        self.assertIn("taken by others: r1; PR merged or closed: r2, r4", activity.recent(self.paths)[0]["detail"])
 
     def test_missing_interests_file_is_reported_and_recorded(self):
         self.paths.review_interests.unlink()

@@ -8,7 +8,7 @@ from typing import Optional
 # "new": found by the daily intake, not looked at yet (user, 2026-12-14).
 WORK_STAGES = ("new", "backlog", "investigate", "design", "code", "pr", "review", "merge-queue", "backports", "watch",
                "done")
-# "taken": a suggested review that someone else reviewed, or whose PR merged or closed, first (user, 2026-12-14).
+# "taken": a suggested review that a colleague reviewed first (user, 2026-12-14 and 2026-12-15).
 REVIEW_STAGES = ("new", "to-review", "reviewing", "findings-drafted", "posted", "merge-queue", "done", "taken")
 SIDE_STAGES = ("blocked", "deferred")
 KINDS = ("fix", "feature", "crash", "review", "incident", "escalation", "security")
