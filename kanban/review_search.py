@@ -11,6 +11,7 @@ count, so GitHub's `review:none` cannot be used. A suggested card that is still 
 "to-review" moves to "taken" when another person reviews the PR. A review card in these stages,
 suggested or requested, moves to "done" when its PR merges or closes: no review is needed.
 """
+import copy
 import fcntl
 import json
 import re
@@ -141,7 +142,7 @@ class ReviewSearch:
                     result = self._run(now)
                     return result
                 except Exception as e:
-                    result = {"created": [], "taken": [], "closed": [],
+                    result = {"created": [], "taken": [], "closed": [], "mine": [],
                               "errors": [f"review search stopped: {_error_text(e)}"]}
                     raise
                 finally:
@@ -160,6 +161,8 @@ class ReviewSearch:
             detail += f"; taken by others: {', '.join(result['taken'])}"
         if result.get("closed"):
             detail += f"; PR merged or closed: {', '.join(result['closed'])}"
+        if result.get("mine"):
+            detail += f"; now yours (assigned or requested): {', '.join(result['mine'])}"
         if result["errors"]:
             detail += "; " + "; ".join(result["errors"])
         return {"time": iso_now(now), "what": "reviews", "card": None, "result": "errors" if result["errors"] else "ok",
@@ -256,36 +259,52 @@ class ReviewSearch:
             seen.add(url)
             created.append(card_id)
         self.state["seen"] = sorted(seen)
-        taken, closed = self._sweep(interests, now, errors)
-        return {"created": created, "taken": taken, "closed": closed, "errors": errors}
+        taken, closed, mine = self._sweep(interests, now, errors)
+        return {"created": created, "taken": taken, "closed": closed, "mine": mine, "errors": errors}
 
     def _sweep(self, interests: Interests, now: datetime, errors: list) -> tuple:
         """Review cards that nobody started (in "new" or "to-review"), when the review is no longer the
-        user's to do. Returns (taken, closed):
+        user's to do, or became the user's. Returns (taken, closed, mine):
+        - a review, suggested or requested, whose PR merged or closed moves to "done": no review is needed;
+        - a suggested review of a PR that the user is assigned to, or where their review is requested,
+          becomes the user's: it moves to "to-review" and is no longer "suggested" (requested: P1);
         - a suggested review that a colleague reviewed moves to "taken" (a requested one stays: the
-          request to the user still stands);
-        - a review, suggested or requested, whose PR merged or closed moves to "done": no review is needed."""
-        taken, closed = [], []
+          request to the user still stands)."""
+        taken, closed, mine = [], [], []
+        me = interests.login.lower()
         for card, _ in self.store.load_all().cards:
             if card.kind != "review" or card.stage not in OPEN_STAGES or not card.source or not is_pr_url(card.source):
                 continue
             try:
-                data = json.loads(self.gh(["pr", "view", card.source, "--json", "state,author,reviews"]))
+                data = json.loads(self.gh(["pr", "view", card.source, "--json",
+                                           "state,author,reviews,assignees,reviewRequests"]))
             except Exception as e:
                 errors.append(f"{card.id}: {_error_text(e)}")
                 continue
             state = data.get("state", "")
-            others = self._other_reviewers(data, interests) if card.origin == "suggested" else []
+            suggested = card.origin == "suggested"
+            requested = any((r.get("login") or "").lower() == me for r in data.get("reviewRequests") or [])
+            assigned = any((a.get("login") or "").lower() == me for a in data.get("assignees") or [])
+            others = self._other_reviewers(data, interests) if suggested else []
+            day = now.date().isoformat()
+            priority = None
             if state in ("MERGED", "CLOSED"):
-                stage, note, moved = "done", f"Closed {now.date().isoformat()}: the PR is {state.lower()}; no review from you.", closed
+                stage, note, moved = "done", f"Closed {day}: the PR is {state.lower()}; no review from you.", closed
+            elif suggested and (requested or assigned):
+                why = "your review is requested" if requested else "you are assigned to the PR"
+                stage, note, moved = "to-review", f"Yours since {day}: {why}.", mine
+                priority = "P1" if requested else None   # as every review requested from the user
             elif others:
-                stage, note, moved = "taken", f"Taken {now.date().isoformat()}: reviewed by {', '.join(others)}.", taken
+                stage, note, moved = "taken", f"Taken {day}: reviewed by {', '.join(others)}.", taken
             else:
                 continue
 
-            def move(c, stage=stage, note=note):
-                new = actions.move(c, stage)
+            def move(c, stage=stage, note=note, priority=priority, own=moved is mine):
+                new = actions.move(c, stage) if c.stage != stage else copy.deepcopy(c)
                 new.body = new.body.rstrip("\n") + f"\n{note}\n"
+                if own:
+                    new.origin = None          # the user's review now: a colleague's review does not take it
+                    new.priority = priority or new.priority
                 return new
             try:
                 actions.mutate(self.store, card.id, move, now, by="refresher")
@@ -293,4 +312,4 @@ class ReviewSearch:
                 errors.append(f"{card.id}: {e}")
                 continue
             moved.append(card.id)
-        return taken, closed
+        return taken, closed, mine

@@ -127,6 +127,30 @@ class ReviewSearchTest(unittest.TestCase):
         from kanban import activity
         self.assertIn("taken by others: r1; PR merged or closed: r2, r4", activity.recent(self.paths)[0]["detail"])
 
+    def test_suggested_review_becomes_the_users_when_they_are_assigned_or_requested(self):
+        me = INTERESTS["login"]
+        for n, stage in ((21, "new"), (22, "new"), (23, "to-review"), (24, "new")):
+            self.store.save(make_card(id=f"s{n}", kind="review", stage=stage, priority="P4", origin="suggested",
+                                      source=f"{GH}/app/pull/{n}"), None)
+        pr = lambda **kw: dict({"state": "OPEN", "author": {"login": "dev"}, "reviews": []}, **kw)
+        self.prs[f"{GH}/app/pull/21"] = pr(assignees=[{"login": me}], reviews=[{"author": {"login": "colleague"}}])
+        self.prs[f"{GH}/app/pull/22"] = pr(reviewRequests=[{"__typename": "Team", "name": "core"},
+                                                           {"__typename": "User", "login": me.upper()}])
+        self.prs[f"{GH}/app/pull/23"] = pr(assignees=[{"login": me}])
+        self.prs[f"{GH}/app/pull/24"] = pr(assignees=[{"login": "someone-else"}])
+        result = self.search().run()
+        self.assertEqual(sorted(result["mine"]), ["s21", "s22", "s23"])
+        c = self.cards()
+        self.assertEqual({k: (v.stage, v.origin, v.priority) for k, v in c.items()}, {
+            "s21": ("to-review", None, "P4"),      # self-assigned: the user's now, a colleague's review does not take it
+            "s22": ("to-review", None, "P1"),      # the review is requested from the user: P1, as for every requested review
+            "s23": ("to-review", None, "P4"),
+            "s24": ("new", "suggested", "P4")})
+        self.assertIn("Yours since 2026-12-14: you are assigned to the PR.", c["s21"].body)
+        self.assertIn("Yours since 2026-12-14: your review is requested.", c["s22"].body)
+        self.assertEqual(self.search().run()["mine"], [])                     # once
+        self.assertIn("assignees", [a for a in self.calls if a[:2] == ["pr", "view"]][-1][-1])
+
     def test_missing_interests_file_is_reported_and_recorded(self):
         self.paths.review_interests.unlink()
         with self.assertRaises(FileNotFoundError):
