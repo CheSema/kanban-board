@@ -1,0 +1,8 @@
+{
+  "cleanupPeriodDays": 365,
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "{BOARD} hook"}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "{BOARD} hook"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "{BOARD} hook"}]}]
+  }
+}

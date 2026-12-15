@@ -1,0 +1,359 @@
+"""The board's single entry for reading and changing it; used by the CLI, the server and the TUI."""
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+import uuid
+from datetime import date, datetime, timezone
+from typing import Callable, Optional
+
+from kanban import actions, config, journal, report, view
+from kanban.backports import BackportCache
+from kanban.fsutil import atomic_write
+from kanban.launcher import Launcher
+from kanban.live import LiveRegistry
+from kanban.model import DEFAULT_PRIORITY, SIDE_STAGES, Card, row_of
+from kanban.paths import Paths
+from kanban.prstatus import PRStatusCache, failing_key, gh_json, is_issue_url, is_pr_url, pr_left
+
+_RUN_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/(\d+)(?:/job/\d+)?$")
+_REPO_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pull|issues)/\d+$")
+
+
+def _repo_of(url: str):
+    m = _REPO_RE.match(url)
+    return m.group(1) if m else None
+from kanban.refresher import read_status
+from kanban.sessions import SessionIndex
+from kanban.store import Store
+
+
+class App:
+    def __init__(self, paths: Paths, launcher: Optional[Launcher] = None, run_gh=None,
+                 clock: Optional[Callable[[], datetime]] = None, actor: str = "session"):
+        self.paths = paths
+        self.actor = actor
+        self.store = Store(paths)
+        self.index = SessionIndex(paths)
+        self.registry = LiveRegistry(paths)
+        self.prs = PRStatusCache(paths, run_gh) if run_gh else PRStatusCache(paths)
+        self.backports = BackportCache(paths, run_gh) if run_gh else BackportCache(paths)
+        self.launcher = launcher or Launcher()
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.gh = run_gh or gh_json   # runs `gh <args>` and returns its output
+        self._lock = threading.Lock()
+        self.pr_wake = threading.Event()   # set by "read PRs now": the server's PR poller wakes at once
+
+    def pr_left(self, card_id: str):
+        """What is left for the user on the card's open PRs, from the cached poll (None: no open PR, a review
+        card, or an archived card)."""
+        if not self.store.exists(card_id):
+            return None   # archived: 'board show' still prints it
+        card, _ = self.store.load(card_id)
+        if row_of(card.kind) != "work":
+            return None
+        statuses = [s for s in (self.prs.cached(u) for u in card.links if is_pr_url(u)) if s is not None]
+        return pr_left(card, statuses)
+
+    def read_link(self, card_id: str, url: str, what: str = "") -> str:
+        """Read a GitHub page that is on the card, with fixed `gh` flags.
+
+        The refresh run gets only this command, not raw `gh`: raw `gh` contacts any host named
+        in a URL, which prompt-injected text could use to send data out.
+        """
+        card, _ = self.store.load(card_id)
+        url = url.rstrip("/")
+        links = [*card.links, *([card.source] if card.source else [])]
+        if os.environ.get("KANBAN_REFRESH") == "1":
+            # Only the links the card had when the run started: a link the run added cannot widen its reads.
+            links = json.loads(os.environ.get("KANBAN_REFRESH_LINKS", "[]"))
+        on_card = {u.rstrip("/") for u in links}
+        if what == "run":
+            m = _RUN_RE.match(url)
+            repos = {r.lower() for r in (_repo_of(u) for u in on_card) if r}
+            if not m or m.group(1).lower() not in repos:
+                raise ValueError("a run URL must belong to a repository linked on this card")
+            return self.gh(["run", "view", m.group(2), "--repo", m.group(1)])
+        if url not in on_card:
+            raise ValueError(f"{url} is not a link of card {card_id!r}")
+        if is_pr_url(url):
+            args = {"": ["pr", "view", url, "--comments"], "comments": ["pr", "view", url, "--comments"],
+                    "checks": ["pr", "checks", url], "diff": ["pr", "diff", url],
+                    "files": ["pr", "diff", url, "--name-only"]}.get(what)
+        elif is_issue_url(url):
+            args = {"": ["issue", "view", url, "--comments"], "comments": ["issue", "view", url, "--comments"]}.get(what)
+        else:
+            raise ValueError("only GitHub PR and issue links can be read")
+        if args is None:
+            raise ValueError(f"cannot read {what!r} of {url}")
+        try:
+            return self.gh(args)
+        except subprocess.CalledProcessError as e:
+            # `gh pr checks` exits 8 while checks run and 1 when some failed, and still prints the table.
+            if args[:2] == ["pr", "checks"] and e.returncode in (1, 8) and e.output:
+                return e.output
+            raise
+
+    def _intake_status(self):
+        try:
+            return json.loads((self.paths.cache_dir / "intake.json").read_text(encoding="utf-8")).get("last_result")
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def request_refresh(self, card_id: Optional[str]) -> dict:
+        """Ask the refresher in the board server to refresh a card (None: all cards) now."""
+        name = "_all"
+        if card_id is not None:
+            if not self.store.exists(card_id):
+                raise ValueError(f"no card {card_id!r}")
+            name = card_id
+        atomic_write(self.paths.cache_dir / "refresh-requests" / name, actions.iso_now(self.clock()))
+        return {"ok": True, "requested": name}
+
+    # Review cards nobody has taken up yet: their PRs are re-read hourly, not every 10 minutes.
+    SLOW_REVIEW_STAGES = ("new", "taken")
+
+    def report(self, since: Optional[str] = None, until: Optional[str] = None) -> dict:
+        """The work report for since..until (YYYY-MM-DD, both included; default: this week from Monday)."""
+        first, last = report.default_period(self.clock().astimezone())
+        try:
+            first = date.fromisoformat(since) if since else first
+            last = date.fromisoformat(until) if until else last
+        except ValueError:
+            raise ValueError("dates are YYYY-MM-DD") from None
+        if last < first:
+            raise ValueError("the period ends before it starts")
+        return {"since": first.isoformat(), "until": last.isoformat(),
+                "markdown": report.build(self.paths, self.store, first, last)}
+
+    def _journal_pr_changes(self, own: list, before: dict) -> None:
+        """What GitHub changed on the PRs of the user's work cards since the last read: for the report."""
+        stamp = actions.iso_now(self.clock())
+        for card, url in own:
+            old, new = before.get(url), self.prs.cached(url)
+            if old is None or new is None:
+                continue   # the first read is no change
+            changes = []
+            if new.state != old.state:
+                changes.append({"MERGED": "merged", "CLOSED": "closed", "OPEN": "reopened"}.get(new.state, new.state.lower()))
+            if new.review != old.review and new.review in ("APPROVED", "CHANGES_REQUESTED"):
+                changes.append("approved" if new.review == "APPROVED" else "changes requested")
+            if new.in_queue and not old.in_queue:
+                changes.append("entered the merge queue")
+            if changes:
+                journal.record(self.paths, {"time": stamp, "card": card.id, "title": card.title, "kind": card.kind,
+                                            "by": "github",
+                                            "events": [{"what": "pr", "url": url, "change": c} for c in changes]})
+
+    def refresh_prs(self, force: bool = False) -> None:
+        """Re-read stale PR and issue links (force: every open one now, for "read PRs now")."""
+        urls, threads_for, slow = [], set(), set()
+        cards = [card for card, _ in self.store.load_all().cards]
+        for card in cards:
+            card_urls = [u.rstrip("/") for u in [*card.links, *([card.source] if card.source else [])]]
+            urls += card_urls
+            if row_of(card.kind) == "work":
+                threads_for.update(card_urls)   # the "Left" line needs the review threads
+            elif card.stage in self.SLOW_REVIEW_STAGES:
+                slow.update(card_urls)
+        own = [(card, u.rstrip("/")) for card in cards if row_of(card.kind) == "work" for u in card.links if is_pr_url(u)]
+        before = {url: self.prs.cached(url) for _, url in own}
+        self.prs.refresh_stale(urls, time.time(), threads_for=threads_for, slow=slow - threads_for, force=force)
+        self._journal_pr_changes(own, before)
+        # Cards in "backports": find the bot's cherry-pick and backport PRs of their merged PRs.
+        merged = [s.url for card in cards if card.stage == "backports"
+                  for s in (self.prs.cached(u) for u in card.links if is_pr_url(u)) if s is not None and s.state == "MERGED"]
+        self.backports.refresh(merged, time.time(), force=force)
+
+    def board(self, filters: view.Filters = view.Filters(), refresh_prs: bool = False) -> dict:
+        if refresh_prs:
+            self.refresh_prs()
+        with self._lock:
+            sessions = self.index.refresh()
+            loaded = self.store.load_all()
+            return view.build(loaded, sessions, self.registry, self.prs, filters, self.clock(), self.index.bad_lines,
+                              refresh=read_status(self.paths, self.clock),
+                              archived_sessions=self.store.archived_session_ids(), intake=self._intake_status(),
+                              backports=self.backports)
+
+    def _writer(self):
+        """Who writes, and since when a refresh run must not overwrite others' changes."""
+        if os.environ.get("KANBAN_REFRESH") == "1":
+            start = os.environ.get("KANBAN_REFRESH_START")
+            if not start:
+                raise ValueError("a refresh run needs KANBAN_REFRESH_START")
+            return "refresher", start
+        return self.actor, None
+
+    @staticmethod
+    def _stage_pair(card) -> tuple:
+        """(the stage, the stage the card is really in): a blocked or deferred card is still in the
+        stage it returns to, so a block is no way around the user's stages."""
+        return card.stage, (card.resume_stage if card.stage in SIDE_STAGES and card.resume_stage else card.stage)
+
+    def _mutate(self, params: dict, fn) -> dict:
+        expected = params.get("mtime_ns")
+        if expected is not None:
+            if not isinstance(expected, (str, int)) or not str(expected).isdigit():
+                raise ValueError("mtime_ns must be the integer string from the board")
+            expected = int(expected)
+        by, guard = self._writer()
+        if by == "refresher":
+            change = fn
+
+            def fn(card):
+                # Whatever the action (move, resume, ...): a refresh run never takes a card into or out of
+                # the stages that are the user's decision.
+                new = change(card)
+                before, after = self._stage_pair(card), self._stage_pair(new)
+                if before != after and set(before + after) & self.USER_STAGES:
+                    raise ValueError(f"moving a card from '{card.stage}' to '{new.stage}' is the user's decision")
+                return new
+        card, mtime = actions.mutate(self.store, params["card"], fn, self.clock(), expected, by=by, guard_since=guard)
+        return {"ok": True, "card": card.id, "mtime_ns": str(mtime)}
+
+    def _archive(self, card_id: str, outcome: str, now: datetime) -> dict:
+        """Take a done card off the board and write its outcome to the brain's archive.md."""
+        card, mtime = self.store.load(card_id)
+        new = actions.archive(card, outcome, now.date())
+        new.updated = actions.iso_now(now)
+        new.updated_by = self._writer()[0]
+        self.store.archive(new, mtime)
+        with open(self.paths.archive_log, "a", encoding="utf-8") as f:
+            f.write(f"- [{new.archived}] DONE: {new.title}. {new.outcome}\n")
+        return {"ok": True, "card": card_id, "archived": new.archived}
+
+    def _session_title(self, session_id: str) -> Optional[str]:
+        with self._lock:
+            self.index.refresh()
+        info = self.index.get(session_id)
+        return info.title if info and info.title else None
+
+    # Stages only the user moves a card into or out of: "new" is their triage, "taken" a suggested review
+    # someone else did (the review search also sets it), "deferred" their decision to wait. The check
+    # is in _mutate, on the stage before and after any action of a refresh run.
+    USER_STAGES = frozenset({"new", "taken", "deferred"})
+    REFRESH_ACTIONS = ("summary", "move", "resume", "wait", "unwait", "set", "source", "ci", "fit")
+    REFRESH_FIELDS = ("body", "links")
+
+    def _check_refresh_scope(self, action: str, params: dict) -> None:
+        """A refresh run reads untrusted text; it may only touch its own card, and only a few fields."""
+        if os.environ.get("KANBAN_REFRESH") != "1":
+            return
+        pinned = os.environ.get("KANBAN_REFRESH_CARD")
+        if not pinned:
+            raise ValueError("a refresh run needs KANBAN_REFRESH_CARD")
+        if action not in self.REFRESH_ACTIONS:
+            raise ValueError(f"'{action}' is not allowed in a refresh run")
+        if params.get("card") != pinned:
+            raise ValueError(f"a refresh run may only change card {pinned!r}")
+        if action == "set":
+            extra = set(params.get("fields", {})) - set(self.REFRESH_FIELDS)
+            if extra:
+                raise ValueError(f"a refresh run may not set {', '.join(sorted(extra))}")
+
+    def act(self, action: str, params: dict) -> dict:
+        self._check_refresh_scope(action, params)
+        p = params
+        now = self.clock()
+        if action == "new":
+            kind = p["kind"]
+            card_id = p.get("id") or self.store.new_id(p["title"])
+            stamp = actions.iso_now(now)
+            card = Card(id=card_id, title=p["title"], kind=kind,
+                        stage=p.get("stage") or ("to-review" if row_of(kind) == "review" else "backlog"),
+                        priority=p.get("priority") or DEFAULT_PRIORITY, dir=p.get("dir") or config.get().default_dir, links=list(p.get("links") or []),
+                        sessions=[], created=stamp, updated=stamp, body=p.get("body") or "",
+                        updated_by=self._writer()[0])
+            actions._checked(card)
+            return {"ok": True, "card": card_id, "mtime_ns": str(self.store.save(card, None))}
+        if action == "move":
+            return self._mutate(p, lambda c: actions.move(
+                c, p["stage"], blocked_by=p.get("blocked_by"), deferred_until=p.get("deferred_until"),
+                deferred_reason=p.get("deferred_reason")))
+        if action == "resume":
+            return self._mutate(p, actions.resume)
+        if action == "wait":
+            return self._mutate(p, lambda c: actions.set_waiting(c, p["text"], now.date()))
+        if action == "unwait":
+            return self._mutate(p, actions.clear_waiting)
+        if action == "link":
+            title = self._session_title(p["session_id"])
+            return self._mutate(p, lambda c: actions.link(c, p["session_id"], title, actions.iso_now(now)))
+        if action == "unlink":
+            return self._mutate(p, lambda c: actions.unlink(c, p["session_id"]))
+        if action == "role":
+            return self._mutate(p, lambda c: actions.set_role(c, p["session_id"], p["role"]))
+        if action == "retire":
+            return self._mutate(p, lambda c: actions.set_current(c, p["session_id"], False))
+        if action == "restore":
+            return self._mutate(p, lambda c: actions.set_current(c, p["session_id"], True))
+        if action == "set":
+            return self._mutate(p, lambda c: actions.set_fields(c, **p["fields"]))
+        if action == "source":
+            return self._mutate(p, lambda c: actions.set_source(c, p.get("url")))
+        if action == "summary":
+            by = self._writer()[0]
+            return self._mutate(p, lambda c: actions.set_summary(c, p["text"], by, actions.iso_now(now)))
+        if action == "fit":
+            level = None if p["level"] == "clear" else p["level"]
+            return self._mutate(p, lambda c: actions.set_fit(c, level, p.get("why") or ""))
+        if action == "ci":
+            verdict = p["verdict"]
+            if verdict == "clear":
+                return self._mutate(p, lambda c: actions.set_ci(c, None, None, None))
+            card, _ = self.store.load(p["card"])
+            failing = [s for s in (self.prs.cached(u) for u in card.links if is_pr_url(u))
+                       if s is not None and s.state == "OPEN" and s.checks == "fail"]
+            if not failing:
+                raise ValueError("no failing checks are known on this card's open PRs")
+            head = failing_key(failing)
+            return self._mutate(p, lambda c: actions.set_ci(c, verdict, p.get("note"), head))
+        if action == "prs":
+            # Ask the board server to re-read every open PR and issue now.
+            atomic_write(self.paths.cache_dir / "prs-request", actions.iso_now(now))
+            self.pr_wake.set()   # in the server process; from the CLI the poller sees the file within 15 s
+            return {"ok": True, "requested": "prs"}
+        if action == "intake":
+            # Ask the board server to run the intake and the review search now ("Check new").
+            atomic_write(self.paths.cache_dir / "intake-request", actions.iso_now(now))
+            atomic_write(self.paths.cache_dir / "review-search-request", actions.iso_now(now))
+            return {"ok": True, "requested": "intake"}
+        if action == "reviews":
+            atomic_write(self.paths.cache_dir / "review-search-request", actions.iso_now(now))
+            return {"ok": True, "requested": "reviews"}
+        if action == "refresh":
+            return self.request_refresh(None if p.get("all") else p["card"])
+        if action == "archive":
+            return self._archive(p["card"], p["outcome"], now)
+        if action == "open":
+            sid = p["session_id"]
+            with self._lock:
+                self.index.refresh()
+            is_live = sid in self.registry.running_sessions()
+            if not is_live and not self.registry.claim_launch(sid, now.timestamp()):
+                raise ValueError("session is starting; try again in a few seconds")
+            try:
+                result = self.launcher.open_session(sid, self.index.get(sid),
+                                                    self.registry.get(sid) if is_live else None, is_live)
+            except Exception:
+                if not is_live:
+                    self.registry.release_launch(sid)
+                raise
+            return {"ok": True, "result": result}
+        if action == "start":
+            sid = str(uuid.uuid4())
+
+            # A new session has no title yet: its role, and so its name, comes from the card title.
+            result = self._mutate(p, lambda c: actions.link(c, sid, None, actions.iso_now(now)))
+            try:
+                self.launcher.new_session(self.store.load(p["card"])[0], sid)
+            except Exception:
+                # The tab never started: take back the link made for it.
+                actions.mutate(self.store, p["card"], lambda c: actions.unlink(c, sid), self.clock())
+                raise
+            result["session_id"] = sid
+            return result
+        raise ValueError(f"unknown action {action!r}")

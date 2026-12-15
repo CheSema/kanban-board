@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="board-token" content="{{TOKEN}}">
+<title>Board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>Board</h1>
+  <div id="filters">
+    <select id="f-kind" multiple size="1" title="Kind (Cmd-click for several)"></select>
+    <select id="f-priority" multiple size="1" title="Priority (Cmd-click for several)">
+      <option value="P0">P0</option><option value="P1">P1</option><option value="P2">P2</option>
+      <option value="P3">P3</option><option value="P4">P4</option>
+    </select>
+    <input type="search" id="f-text" placeholder="Filter text">
+    <button id="f-clear" type="button">Clear</button>
+    <button id="new-card" type="button">New card</button>
+    <button id="check-new" type="button" title="Look for tasks assigned to you on GitHub, Slack and Linear">Check for new tasks</button>
+    <button id="read-prs" type="button" title="Re-read every open PR and issue from GitHub now">Read PRs</button>
+  </div>
+  <span id="refresher"></span>
+  <button id="report-open" type="button" title="What you worked on this week, as Markdown">Report</button>
+  <button id="activity-open" type="button" title="The last refresh and intake runs">Activity</button>
+</header>
+<div id="toast" hidden></div>
+<ul id="errors" hidden></ul>
+<section id="my-move-panel" title="Cards whose next action is yours, by priority">
+  <h2>My move <span id="my-move-count"></span></h2>
+  <ol id="my-move"></ol>
+</section>
+<main id="board"></main>
+<section id="unlinked-panel">
+  <h2>Unlinked sessions</h2>
+  <ul id="unlinked"></ul>
+</section>
+<dialog id="activity"></dialog>
+<dialog id="report"></dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>

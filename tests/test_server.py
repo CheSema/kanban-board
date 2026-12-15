@@ -1,0 +1,326 @@
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from kanban import cardfile
+from kanban.app import App
+from kanban.server import make_server
+from tests.helpers import make_card, temp_paths
+
+
+class FakeLauncher:
+    def new_session(self, card, sid):
+        pass
+
+    def open_session(self, sid, info, live, is_live):
+        return "resumed"
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        self.paths = temp_paths(self)
+        web = self.paths.board_home / "web"
+        web.mkdir(parents=True)
+        (web / "index.html").write_text('<meta name="board-token" content="{{TOKEN}}">', encoding="utf-8")
+        (web / "app.js").write_text("// js", encoding="utf-8")
+        (web / "card.html").write_text('<meta name="board-token" content="{{TOKEN}}"><title>card</title>', encoding="utf-8")
+        self.app = App(self.paths, launcher=FakeLauncher(), run_gh=lambda a: "{}")
+        self.app.store.save(make_card(), None)
+        self.server = make_server(self.app, port=0, web_dir=web)
+        self.port = self.server.server_address[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        html = self.get("/")[1]
+        self.token = html.split('content="')[1].split('"')[0]
+
+    def test_report_endpoint(self):
+        status, body = self.get("/api/report?since=2026-12-01&until=2026-12-31")
+        data = json.loads(body)
+        self.assertEqual((status, data["since"], data["until"]), (200, "2026-12-01", "2026-12-31"))
+        self.assertTrue(data["markdown"].startswith("# Work report 2026-12-01 – 2026-12-31"))
+        self.assertIn("since", json.loads(self.get("/api/report")[1]))          # default: this week
+        import urllib.error
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.get("/api/report?since=yesterday")
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_activity_endpoint(self):
+        from kanban import activity
+        activity.record(self.paths, {"time": "2026-12-14T09:00:00Z", "what": "intake", "card": None, "result": "ok",
+                                     "detail": "1 new: ch-1", "cost": 0.05, "reason": ""})
+        status, body = self.get("/api/activity")
+        self.assertEqual(status, 200)
+        self.assertEqual([e["detail"] for e in json.loads(body)["activity"]], ["1 new: ch-1"])
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path) as r:
+            return r.status, r.read().decode()
+
+    def post(self, body, token=None, origin="default"):
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["X-Board-Token"] = token
+        if origin == "default":
+            origin = self.base
+        if origin is not None:
+            headers["Origin"] = origin
+        req = urllib.request.Request(self.base + "/api/action", data=json.dumps(body).encode(), headers=headers)
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_index_has_token(self):
+        self.assertGreaterEqual(len(self.token), 32)
+        self.assertNotIn("{{TOKEN}}", self.get("/")[1])
+
+    def test_page_has_content_security_policy(self):
+        with urllib.request.urlopen(self.base + "/") as r:
+            csp = r.headers["Content-Security-Policy"]
+        self.assertIn("script-src 'self'", csp)
+        self.assertIn("object-src 'none'", csp)
+
+    def test_board_json_shape(self):
+        status, text = self.get("/api/board?kind=fix&priority=P1&q=test")
+        board = json.loads(text)
+        self.assertEqual(set(board), {"version", "errors", "rows", "unlinked", "refresher", "my_move", "refs"})
+        self.assertEqual(board["rows"][0]["columns"][1]["cards"][0]["id"], "test-card")
+        mine = json.loads(self.get("/api/board?kind=fix&priority=P1&my_move=1&q=test")[1])
+        self.assertEqual(mine["rows"][0]["columns"][1]["cards"], [])   # a backlog card is not the user's move
+        self.assertEqual(json.loads(self.get("/api/version")[1])["version"], board["version"])
+
+    def test_action_without_token_403(self):
+        self.assertEqual(self.post({"action": "move", "card": "test-card", "stage": "code"})[0], 403)
+
+    def test_action_with_foreign_origin_403(self):
+        self.assertEqual(self.post({"action": "move", "card": "test-card", "stage": "code"},
+                                   token=self.token, origin="https://evil.example")[0], 403)
+
+    def test_action_without_origin_403(self):
+        self.assertEqual(self.post({"action": "move", "card": "test-card", "stage": "code"},
+                                   token=self.token, origin=None)[0], 403)
+        self.assertEqual(self.app.store.load("test-card")[0].stage, "backlog")
+
+    def test_action_ok(self):
+        status, body = self.post({"action": "move", "card": "test-card", "stage": "code"}, token=self.token)
+        self.assertEqual((status, body["ok"]), (200, True))
+        self.assertEqual(self.app.store.load("test-card")[0].stage, "code")
+
+    def test_stale_action_returns_409(self):
+        board = json.loads(self.get("/api/board")[1])
+        mtime = board["rows"][0]["columns"][1]["cards"][0]["mtime_ns"]
+        import os
+        path = self.paths.cards_dir / "test-card.md"
+        path.write_text(cardfile.serialize(make_card(title="Edited by Claude")), encoding="utf-8")
+        os.utime(path, ns=(int(mtime) + 5_000_000, int(mtime) + 5_000_000))
+        status, body = self.post({"action": "move", "card": "test-card", "stage": "code", "mtime_ns": mtime},
+                                 token=self.token)
+        self.assertEqual(status, 409)
+        self.assertIn("changed", body["error"])
+        card = self.app.store.load("test-card")[0]
+        self.assertEqual((card.title, card.stage), ("Edited by Claude", "backlog"))
+
+    def test_mtime_survives_javascript_numbers(self):
+        # A browser parses JSON numbers as doubles; the version token must survive that.
+        board = json.loads(self.get("/api/board")[1], parse_int=float)
+        mtime = board["rows"][0]["columns"][1]["cards"][0]["mtime_ns"]
+        status, body = self.post({"action": "move", "card": "test-card", "stage": "code", "mtime_ns": mtime},
+                                 token=self.token)
+        self.assertEqual(status, 200, body)
+
+    def test_refresh_action_writes_request(self):
+        status, body = self.post({"action": "refresh", "card": "test-card"}, token=self.token)
+        self.assertEqual((status, body["requested"]), (200, "test-card"))
+        self.assertTrue((self.paths.cache_dir / "refresh-requests" / "test-card").exists())
+        self.assertIn("refresher", json.loads(self.get("/api/board")[1]))
+
+    def test_background_tick_runs_requested_refresh(self):
+        from kanban.refresher import Refresher, RunResult
+        from kanban.server import background_tick
+        ran = []
+        refresher = Refresher(self.paths, self.app.store, self.app.index, self.app.prs,
+                              lambda cid: ran.append(cid) or RunResult(True, "ok"), self.app.clock)
+        self.app.request_refresh("test-card")
+        background_tick(self.app, refresher)
+        self.assertEqual(ran, ["test-card"])
+        self.assertEqual(json.loads(self.get("/api/board")[1])["rows"][0]["columns"][1]["cards"][0]["refresh"]["state"], "ok")
+
+    def test_background_tick_observes_between_refresh_runs(self):
+        from kanban.server import background_tick
+
+        from kanban.refresher import Job, RunResult
+
+        class FakeRefresher:
+            def __init__(self):
+                self.left, self.log = 3, []
+
+            def take_requests(self):
+                pass
+
+            def schedule_passes(self):
+                pass
+
+            def observe(self):
+                self.log.append("observe")
+
+            def start_job(self):
+                if not self.left:
+                    return None
+                self.left -= 1
+                return Job(f"c{self.left}", "scheduled", "scheduled pass")
+
+            def runner(self, card_id):
+                return RunResult(True, "ok")
+
+            def finish_job(self, job, result):
+                self.log.append("finish")
+        refresher = FakeRefresher()
+        self.app.refresh_prs = lambda force=False: refresher.log.append("poll")
+        background_tick(self.app, refresher)
+        # PR changes the poller thread read during a run are looked at after every finished run;
+        # the refresh loop itself does not read GitHub.
+        log = refresher.log
+        self.assertEqual((log.count("finish"), log.count("poll")), (3, 0))
+        for i, step in enumerate(log):
+            if step == "finish":
+                self.assertEqual(log[i + 1], "observe")
+
+    def test_background_tick_runs_three_refreshes_at_once(self):
+        import threading
+        from kanban.refresher import Refresher, RunResult
+        from kanban.server import PARALLEL_RUNS, background_tick
+        self.assertEqual(PARALLEL_RUNS, 3)
+        for i in range(4):
+            self.app.store.save(make_card(id=f"p{i}"), None)
+        barrier = threading.Barrier(3, timeout=5)   # only runs that are under way at the same time pass it
+        lock, active, peak, ran = threading.Lock(), [0], [0], []
+
+        def runner(card_id):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            try:
+                if card_id != "p3":
+                    barrier.wait()
+                return RunResult(True, "ok")
+            finally:
+                with lock:
+                    active[0] -= 1
+                    ran.append(card_id)
+        refresher = Refresher(self.paths, self.app.store, self.app.index, self.app.prs, runner, self.app.clock)
+        for i in range(4):
+            self.app.request_refresh(f"p{i}")
+        background_tick(self.app, refresher)
+        self.assertEqual((sorted(ran), peak[0]), (["p0", "p1", "p2", "p3"], 3))
+        self.assertEqual({c: refresher.status()["cards"][c]["state"] for c in ran}, {c: "ok" for c in ran})
+
+    def test_pr_poller_reads_on_request_at_once_and_on_its_interval(self):
+        from kanban.server import PR_REFRESH_SECONDS, pr_poll_step
+        calls = []
+        self.app.refresh_prs = lambda force=False: calls.append(force)
+        self.assertFalse(self.app.pr_wake.is_set())
+        self.assertEqual(self.app.act("prs", {})["requested"], "prs")
+        self.assertTrue(self.app.pr_wake.is_set())                    # the server's poller wakes at once
+        last = pr_poll_step(self.app, last_poll=1000.0, now=1001.0)    # a request: a forced read now
+        last = pr_poll_step(self.app, last_poll=last, now=1002.0)      # taken once; the interval has not passed
+        pr_poll_step(self.app, last_poll=last, now=1001.0 + PR_REFRESH_SECONDS)
+        self.assertEqual(calls, [True, False])
+
+    def test_refresh_prs_watches_sources_too(self):
+        calls = []
+        self.app.prs.run_gh = lambda args: calls.append(args[2]) or '{"state": "OPEN", "comments": []}'
+        self.app.act("source", {"card": "test-card", "url": "https://github.com/example-org/app/issues/9"})
+        self.app.refresh_prs()
+        self.assertIn("https://github.com/example-org/app/issues/9", calls)
+
+    def test_refused_action_is_logged(self):
+        self.post({"action": "move", "card": "test-card", "stage": "nope"}, token=self.token)
+        self.post({"action": "move", "card": "test-card", "stage": "code", "mtime_ns": "1"}, token=self.token)
+        log = self.paths.server_log.read_text(encoding="utf-8")
+        self.assertIn("action move card test-card -> 400", log)
+        self.assertIn("-> 409 card changed since loaded", log)
+
+    def test_bad_refresher_state_does_not_stop_the_background_loop(self):
+        import threading
+        from unittest import mock
+        from kanban import server
+        stop = threading.Event()
+        tries = []
+        def broken(app):
+            tries.append(1)
+            if len(tries) >= 2:
+                stop.set()
+            raise ValueError("bad refresh.json")
+        with mock.patch.object(server, "make_refresher", broken), mock.patch.object(server, "TICK_SECONDS", 0):
+            server._background(self.app, stop)      # must return, not raise
+        self.assertEqual(len(tries), 2)
+
+    def test_background_tick_runs_due_intake(self):
+        from kanban.refresher import Refresher, RunResult
+        from kanban.server import background_tick
+        class FakeIntake:
+            runs = 0
+            def due(self):
+                return self.runs == 0
+            def run(self):
+                self.runs += 1
+        intake = FakeIntake()
+        refresher = Refresher(self.paths, self.app.store, self.app.index, self.app.prs,
+                              lambda cid: RunResult(True, "ok"), self.app.clock)
+        background_tick(self.app, refresher, intake=intake)
+        background_tick(self.app, refresher, intake=intake)
+        self.assertEqual(intake.runs, 1)
+
+    def test_bad_action_400(self):
+        self.assertEqual(self.post({"action": "move", "card": "test-card", "stage": "nope"}, token=self.token)[0], 400)
+        self.assertEqual(self.post({"action": "explode"}, token=self.token)[0], 400)
+        self.assertEqual(self.post({"action": "move", "card": "../x", "stage": "code"}, token=self.token)[0], 400)
+
+    def test_card_page_has_token_and_csp(self):
+        with urllib.request.urlopen(self.base + "/card/test-card") as r:
+            html = r.read().decode()
+            self.assertIn("script-src 'self'", r.headers["Content-Security-Policy"])
+        self.assertIn(self.token, html)
+        self.assertIn("<title>card</title>", html)
+        for path in ("/card/", "/card/Bad_Id", "/card/a/b", "/card/..%2Fx"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.get(path)
+            self.assertEqual(ctx.exception.code, 404)
+
+    def test_static_only_whitelisted(self):
+        self.assertEqual(self.get("/static/app.js")[0], 200)
+        for path in ("/static/../kanban/app.py", "/static/index.html", "/nothing"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.get(path)
+            self.assertEqual(ctx.exception.code, 404)
+
+    def test_foreign_host_header_403(self):
+        import http.client
+        for path in ("/", "/api/board", "/api/version", "/static/app.js"):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port)
+            conn.request("GET", path, headers={"Host": f"evil.example:{self.port}"})
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 403, path)
+            self.assertNotIn(self.token, resp.read().decode())
+            conn.close()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port)
+        conn.request("POST", "/api/action", body=b'{"action":"move","card":"test-card","stage":"code"}',
+                     headers={"Host": f"evil.example:{self.port}", "X-Board-Token": self.token,
+                              "Origin": self.base, "Content-Type": "application/json"})
+        self.assertEqual(conn.getresponse().status, 403)
+        conn.close()
+        self.assertEqual(self.get("/")[0], 200)   # the real host still works
+
+    def test_refuses_non_local_host(self):
+        with self.assertRaises(ValueError):
+            make_server(self.app, host="0.0.0.0", port=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
