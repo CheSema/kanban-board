@@ -9,7 +9,7 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Callable, Optional
 
-from kanban import actions, config, journal, report, view
+from kanban import actions, config, journal, newcard, report, view
 from kanban.backports import BackportCache
 from kanban.fsutil import atomic_write
 from kanban.launcher import Launcher
@@ -251,6 +251,8 @@ class App:
             raise ValueError(f"a refresh run may only change card {pinned!r}")
         if action == "set":
             extra = set(params.get("fields", {})) - set(self.REFRESH_FIELDS)
+            if "title" in extra and self.store.load(pinned)[0].title == newcard.PLACEHOLDER_TITLE:
+                extra.discard("title")   # a card made from a Slack thread: the run names it
             if extra:
                 raise ValueError(f"a refresh run may not set {', '.join(sorted(extra))}")
 
@@ -259,16 +261,29 @@ class App:
         p = params
         now = self.clock()
         if action == "new":
-            kind = p["kind"]
+            source = (p.get("source") or "").strip() or None
+            if source and not p.get("title"):
+                # Only the source: the board reads it and fills in the title, kind, priority and id.
+                fields = newcard.from_source(source, self.gh, self.store, config.get())
+                if "exists" in fields:
+                    return {"ok": True, "card": fields["exists"], "exists": True}
+                p = {**fields, **{k: v for k, v in p.items() if v}}   # what the user gave wins
+                source = fields["source"]
+            if not p.get("title"):
+                raise ValueError("a new card needs a title or a source")
+            kind = p.get("kind") or "fix"
             card_id = p.get("id") or self.store.new_id(p["title"])
             stamp = actions.iso_now(now)
             card = Card(id=card_id, title=p["title"], kind=kind,
                         stage=p.get("stage") or ("to-review" if row_of(kind) == "review" else "backlog"),
-                        priority=p.get("priority") or DEFAULT_PRIORITY, dir=p.get("dir") or config.get().default_dir, links=list(p.get("links") or []),
-                        sessions=[], created=stamp, updated=stamp, body=p.get("body") or "",
-                        updated_by=self._writer()[0])
+                        priority=p.get("priority") or DEFAULT_PRIORITY, dir=p.get("dir") or config.get().default_dir,
+                        links=list(p.get("links") or []), sessions=[], created=stamp, updated=stamp,
+                        body=p.get("body") or "", source=source, updated_by=self._writer()[0])
             actions._checked(card)
-            return {"ok": True, "card": card_id, "mtime_ns": str(self.store.save(card, None))}
+            mtime = self.store.save(card, None)
+            if source or card.links:
+                self.request_refresh(card_id)   # the summary (and a Slack thread's title) comes by itself
+            return {"ok": True, "card": card_id, "mtime_ns": str(mtime)}
         if action == "move":
             return self._mutate(p, lambda c: actions.move(
                 c, p["stage"], blocked_by=p.get("blocked_by"), deferred_until=p.get("deferred_until"),

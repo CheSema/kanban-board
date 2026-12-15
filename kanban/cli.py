@@ -41,10 +41,11 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("archive", help="take a done card off the board; its outcome goes to archive.md")
     s.add_argument("card")
     s.add_argument("outcome", help="one line: what was done, PRs and backports, what was cleaned up, follow-ups")
-    s = sub.add_parser("new", help="create a card")
-    s.add_argument("title")
-    s.add_argument("--kind", required=True)
-    s.add_argument("--priority", default=DEFAULT_PRIORITY, help="P0..P4, default P2")
+    s = sub.add_parser("new", help="create a card: from a title, or from --source alone (the board fills in the rest)")
+    s.add_argument("title", nargs="?")
+    s.add_argument("--source", help="a GitHub issue, a PR or a Slack thread")
+    s.add_argument("--kind", help="default: fix")
+    s.add_argument("--priority", help="P0..P4, default P2")
     s.add_argument("--id")
     s.add_argument("--stage")
     s.add_argument("--dir")
@@ -153,9 +154,9 @@ def _run(args, app) -> int:
         print(app.act("archive", {"card": args.card, "outcome": args.outcome})["archived"])
         return 0
     if cmd == "new":
-        r = app.act("new", {"title": args.title, "kind": args.kind, "priority": args.priority, "id": args.id,
-                            "stage": args.stage, "dir": args.dir, "links": args.link, "body": args.body})
-        print(r["card"])
+        r = app.act("new", {"title": args.title, "source": args.source, "kind": args.kind, "priority": args.priority,
+                            "id": args.id, "stage": args.stage, "dir": args.dir, "links": args.link, "body": args.body})
+        print(r["card"] + (" (already on the board)" if r.get("exists") else ""))
         return 0
     if cmd == "move":
         app.act("move", {"card": args.card, "stage": args.stage, "blocked_by": args.blocked_by,

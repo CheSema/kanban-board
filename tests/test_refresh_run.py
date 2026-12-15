@@ -160,6 +160,7 @@ class RefreshRunTest(unittest.TestCase):
         prompt = refresh_run.build_prompt("t", "/cards/t.md")
         self.assertIn("never move a card into or out of `new` or `taken`", prompt)
         self.assertIn("merge-queue (", prompt)
+        self.assertIn("If the card's title is exactly `Slack thread`", prompt)
         for text in ("left on open PRs", "pr (the user's move", "review (the reviewers' move",
                      "Move pr -> review when that line says nothing is left"):
             self.assertIn(text, prompt)

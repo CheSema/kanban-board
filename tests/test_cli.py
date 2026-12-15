@@ -302,6 +302,31 @@ class CliTest(unittest.TestCase):
         self.assertTrue(self.run_cli("report")[1].startswith("# Work report 2026-12-14 – 2026-12-16"))   # this week
         self.assertEqual(self.run_cli("report", "--since", "12/01/2026")[0], 1)
 
+    def test_new_card_from_a_source_asks_for_a_refresh_and_opens_an_existing_one(self):
+        url = "https://github.com/example-org/app/issues/8"
+        self.app.gh = lambda args: json.dumps({"url": url, "title": "Segfault in merge", "labels": [{"name": "crash"}]})
+        code, out, _ = self.run_cli("new", "--source", url)
+        self.assertEqual((code, out.strip()), (0, "ch-8"))
+        c = self.card("ch-8")
+        self.assertEqual((c.title, c.kind, c.priority, c.stage, c.source), ("Segfault in merge", "crash", "P1", "backlog", url))
+        self.assertTrue((self.paths.cache_dir / "refresh-requests" / "ch-8").exists())     # the summary comes by itself
+        code, out, _ = self.run_cli("new", "--source", url)
+        self.assertEqual((code, out.strip()), (0, "ch-8 (already on the board)"))
+        self.assertEqual(self.run_cli("new", "Just a title")[0], 0)                          # no source: kind fix
+        self.assertEqual(self.run_cli("new")[0], 1)
+
+    def test_refresh_run_may_set_only_a_placeholder_title(self):
+        from kanban.newcard import PLACEHOLDER_TITLE
+        self.run_cli("new", PLACEHOLDER_TITLE, "--id", "s")
+        self.run_cli("new", "A real title", "--id", "r")
+        results = {}
+        for card in ("s", "r"):
+            env = {"KANBAN_REFRESH": "1", "KANBAN_REFRESH_START": "2099-01-01T00:00:00Z", "KANBAN_REFRESH_CARD": card}
+            with mock.patch.dict(os.environ, env):
+                results[card] = self.run_cli("set", card, "--title", "Ask about the S3 limits")[0]
+        self.assertEqual(results, {"s": 0, "r": 1})
+        self.assertEqual((self.card("s").title, self.card("r").title), ("Ask about the S3 limits", "A real title"))
+
     def test_activity_lists_recent_runs(self):
         from kanban import activity
         self.assertIn("no runs yet", self.run_cli("activity")[1])

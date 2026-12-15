@@ -688,17 +688,16 @@ function closeOnOutsideClick(d, close) {
 
 // ---------- new card ----------
 
+// A new card from one answer: the address of its source (a GitHub issue, a PR or a Slack thread), and the
+// board fills in the rest; or a title, for a card without a source. The card page opens for revising.
 async function newCard() {
-  const title = prompt("Title of the new card?");
-  if (!title) return;
-  const id = prompt("Card ID (a-z, 0-9, '-'; used by /task). Empty: made from the title.", "");
-  if (id === null) return;
-  const kind = prompt(`Kind (${KINDS.join(", ")})?`, "fix");
-  if (!kind) return;
-  const priority = prompt("Priority (P0 urgent, P1 attention, P2 default, P3 better to do, P4 maybe)?", "P2");
-  if (!priority) return;
-  const r = await act("new", { title, kind, priority, id: id.trim() || null });
-  if (r) openDetail(r.card);
+  const answer = prompt("New card: paste the source (a GitHub issue, a PR or a Slack thread).\nOr type a title for a card without a source.");
+  if (!answer || !answer.trim()) return;
+  const text = answer.trim();
+  const r = await act("new", /^https?:\/\/\S+$/.test(text) ? { source: text } : { title: text });
+  if (!r) return;
+  if (r.exists) toast(`A card has this source already: ${r.card}`);
+  openDetail(r.card);
 }
 
 // ---------- start ----------
