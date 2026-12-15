@@ -327,6 +327,27 @@ class CliTest(unittest.TestCase):
         self.assertEqual(results, {"s": 0, "r": 1})
         self.assertEqual((self.card("s").title, self.card("r").title), ("Ask about the S3 limits", "A real title"))
 
+    def test_pr_poll_reads_the_merge_queue_for_posted_reviews(self):
+        calls = []
+
+        def gh(args):
+            calls.append(args)
+            if args[0] == "api":
+                return json.dumps({"data": {"repository": {"pullRequest": {
+                    "author": {"login": "dev"}, "isInMergeQueue": True, "mergeQueueEntry": {"position": 1},
+                    "reviewThreads": {"nodes": []}, "latestReviews": {"nodes": []}}}}})
+            return json.dumps({"state": "OPEN", "reviewDecision": "APPROVED", "statusCheckRollup": []})
+        self.app.prs.run_gh = self.app.backports.run_gh = gh
+        posted, fresh = ("https://github.com/example-org/app/pull/1", "https://github.com/example-org/app/pull/2")
+        self.run_cli("new", "R", "--kind", "review", "--id", "r", "--stage", "posted")
+        self.run_cli("source", "r", posted)
+        self.run_cli("new", "N", "--kind", "review", "--id", "n", "--stage", "new")
+        self.run_cli("source", "n", fresh)
+        calls.clear()
+        self.app.refresh_prs()
+        self.assertEqual([a[-1] for a in calls if a[0] == "api"], ["number=1"])       # not for untriaged reviews
+        self.assertTrue(self.app.prs.cached(posted).in_queue)
+
     def test_activity_lists_recent_runs(self):
         from kanban import activity
         self.assertIn("no runs yet", self.run_cli("activity")[1])

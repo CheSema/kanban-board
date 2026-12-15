@@ -238,8 +238,17 @@ class PRStatusCache:
         return (e.state, e.head, e.review, e.checks, e.comments, e.reviews)
 
 
+def card_prs(card: Card) -> list:
+    """The PRs of a card: its PR links, and for a review card the PR in its source (a review card is
+    about that PR; the intake and the review search put it there)."""
+    urls = [u.rstrip("/") for u in card.links if is_pr_url(u)]
+    if row_of(card.kind) == "review" and card.source and is_pr_url(card.source) and card.source.rstrip("/") not in urls:
+        urls.insert(0, card.source.rstrip("/"))
+    return urls
+
+
 def suggest(card: Card, statuses: list):
-    pr_links = {u.rstrip("/") for u in card.links if is_pr_url(u)}
+    pr_links = set(card_prs(card))
     by_url = {s.url: s for s in statuses}
     if not pr_links or not pr_links <= set(by_url):
         return None
@@ -265,8 +274,16 @@ def suggest(card: Card, statuses: list):
             return ("review", "nothing left for you")
         if left is not None and card.stage == "review" and left["actionable"]:
             return ("pr", left["actionable"][0])
-    if row_of(card.kind) == "review" and card.stage == "posted" and states <= {"MERGED", "CLOSED"}:
-        return ("done", "PR closed")
+    if row_of(card.kind) == "review" and card.stage in ("posted", "merge-queue"):
+        # The review is posted. The rest is the author's and the merge queue's: follow the PR to its end.
+        if states <= {"MERGED", "CLOSED"}:
+            return ("done", "PR merged" if states == {"MERGED"} else "PR closed")
+        open_prs = [by_url[u] for u in pr_links if by_url[u].state == "OPEN"]
+        queued = all(s.in_queue for s in open_prs)
+        if card.stage == "posted" and queued:
+            return ("merge-queue", "in the merge queue")
+        if card.stage == "merge-queue" and not queued:
+            return ("posted", "the PR left the merge queue")
     return None
 
 

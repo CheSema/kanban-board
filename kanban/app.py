@@ -158,6 +158,8 @@ class App:
                 threads_for.update(card_urls)   # the "Left" line needs the review threads
             elif card.stage in self.SLOW_REVIEW_STAGES:
                 slow.update(card_urls)
+            elif card.stage in ("posted", "merge-queue"):
+                threads_for.update(card_urls)   # a posted review follows its PR into the merge queue
         own = [(card, u.rstrip("/")) for card in cards if row_of(card.kind) == "work" for u in card.links if is_pr_url(u)]
         before = {url: self.prs.cached(url) for _, url in own}
         self.prs.refresh_stale(urls, time.time(), threads_for=threads_for, slow=slow - threads_for, force=force)

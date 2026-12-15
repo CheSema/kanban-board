@@ -50,7 +50,7 @@ class ViewTest(unittest.TestCase):
                          ["new", "backlog", "investigate", "design", "code", "pr", "review", "merge-queue", "backports", "watch", "done",
                           "blocked", "deferred"])
         self.assertEqual([c["stage"] for c in b["rows"][1]["columns"]],
-                         ["new", "to-review", "reviewing", "findings-drafted", "posted", "done", "taken", "blocked", "deferred"])
+                         ["new", "to-review", "reviewing", "findings-drafted", "posted", "merge-queue", "done", "taken", "blocked", "deferred"])
         self.assertTrue(self.column(b, "work", "deferred")["collapsed"])
         self.assertFalse(self.column(b, "work", "blocked")["collapsed"])
 
@@ -477,6 +477,22 @@ class ViewTest(unittest.TestCase):
         from tests.helpers import TEST_CONFIG
         self.assertEqual(self.build([])["refs"], TEST_CONFIG.public())
         self.assertEqual(self.build([])["refs"]["repos"]["example-org/app-private"], "private#{n}")
+
+    def test_review_row_has_merge_queue_and_a_review_card_shows_its_source_pr(self):
+        from kanban.model import REVIEW_STAGES
+        from kanban.prstatus import PRStatus
+        self.assertEqual(REVIEW_STAGES[REVIEW_STAGES.index("posted"):][:3], ("posted", "merge-queue", "done"))
+        pr = "https://github.com/example-org/app/pull/1"
+        self.prs._entries[pr] = PRStatus(url=pr, state="OPEN", review="APPROVED", checks="pass", fetched=0.0, head="h",
+                                         in_queue=True, queue_position=2, bot_threads=0, human_threads=0, open_threads=0)
+        b = self.build([make_card(kind="review", stage="posted", source=pr)])
+        card = self.column(b, "review", "posted")["cards"][0]
+        self.assertEqual(card["suggestion"], {"stage": "merge-queue", "reason": "in the merge queue"})
+        self.assertEqual([(r["label"], r["parts"][0]["text"], r["parts"][0]["tone"]) for r in card["status"]],
+                         [("CI", "green, approved — ready to merge", "done"), ("Merge", "in merge queue (#2)", "done")])
+        queued = self.build([make_card(kind="review", stage="merge-queue", source=pr)])
+        self.assertEqual(self.ids(queued, "review", "merge-queue"), ["test-card"])
+        self.assertEqual(queued["my_move"], [])
 
     def test_merge_queue_column_and_not_my_move(self):
         from kanban.model import WORK_STAGES

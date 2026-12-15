@@ -362,6 +362,18 @@ class PRStatusTest(unittest.TestCase):
         self.assertEqual(suggest(make_card(stage="merge-queue", links=[public]), [left]),
                          ("review", "the PR left the merge queue"))
 
+    def test_review_card_follows_its_source_pr_through_the_merge_queue(self):
+        review = lambda stage: make_card(kind="review", stage=stage, source=PR1)        # the PR is the source, not a link
+        queued = self.status(review="APPROVED", in_queue=True, queue_position=2)
+        self.assertEqual(suggest(review("posted"), [queued]), ("merge-queue", "in the merge queue"))
+        self.assertIsNone(suggest(review("merge-queue"), [queued]))
+        self.assertEqual(suggest(review("merge-queue"), [self.status(state="MERGED")]), ("done", "PR merged"))
+        self.assertEqual(suggest(review("merge-queue"), [self.status(state="CLOSED")]), ("done", "PR closed"))
+        self.assertEqual(suggest(review("merge-queue"), [self.status(review="APPROVED")]),
+                         ("posted", "the PR left the merge queue"))
+        self.assertEqual(suggest(review("posted"), [self.status(state="MERGED")]), ("done", "PR merged"))
+        self.assertIsNone(suggest(review("reviewing"), [queued]))                       # the review is not posted yet
+
     def test_suggest_backports_when_all_merged(self):
         card = make_card(stage="review", links=[PR1, PR2, "https://github.com/example-org/app/issues/5"])
         self.assertEqual(suggest(card, [self.st(PR1, "MERGED"), self.st(PR2, "MERGED")]), ("backports", "all PRs merged"))

@@ -10,7 +10,7 @@ from kanban.live import LiveRegistry
 from kanban.model import PRIORITIES, REVIEW_STAGES, SIDE_STAGES, WORK_STAGES, row_of
 from kanban import config
 from kanban.backports import release_states
-from kanban.prstatus import (PRStatusCache, failing_key, has_security_label, is_pr_url, pr_left, pr_ref, pr_state_label,
+from kanban.prstatus import (PRStatusCache, card_prs, failing_key, has_security_label, is_pr_url, pr_left, pr_ref, pr_state_label,
                              pr_status_rows, suggest, sync_pairs)
 from kanban.store import LoadResult
 
@@ -95,6 +95,10 @@ def _status_rows(card, statuses: list, waiting) -> list:
             tone = {"running": "wait", "green": "done"}.get(ci["state"], "done" if ci["verdict"] == "unrelated" else "todo")
             rows.append({"label": "CI", "parts": [{"pr": "", "text": ci["text"].removeprefix("CI "), "tone": tone,
                                                    "title": ""}]})
+        queued = [s for s in statuses if s.kind == "pr" and s.state == "OPEN" and s.in_queue]
+        if queued:
+            rows.append({"label": "Merge", "parts": [{"pr": "", "text": pr_state_label(s), "tone": "done", "title": ""}
+                                                     for s in queued]})
     if waiting:
         rows.append({"label": "Waiting", "parts": [{"pr": "", "text": f"{waiting['days']} d · {waiting['for']}",
                                                     "tone": "wait", "title": ""}]})
@@ -279,8 +283,7 @@ def _ci_line(card, statuses: list):
 
 def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date, now: datetime,
                refresh_cards: dict, security: bool = False, backports=None):
-    statuses = [prs.cached(u) for u in card.links if is_pr_url(u)]
-    statuses = [s for s in statuses if s is not None]
+    statuses = [s for s in (prs.cached(u) for u in card_prs(card)) if s is not None]
     sug = suggest(card, statuses)
     current, old = [], []
     for link in card.sessions:
