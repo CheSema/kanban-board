@@ -408,7 +408,7 @@ class ViewTest(unittest.TestCase):
         review = make_card(id="r", kind="review", stage="reviewing", links=[pr])   # someone else's PR: its CI only
         r = self.column(self.build([review]), "review", "reviewing")["cards"][0]
         self.assertEqual([(x["label"], x["parts"][0]["text"], x["parts"][0]["tone"]) for x in r["status"]],
-                         [("CI", "failed: not checked yet — 2 checks", "todo")])
+                         [("CI", "failed: not checked yet — 2 checks", "wait")])     # the author's job, not the user's
 
     def backport_board(self, entries, stage="backports"):
         from kanban.backports import BackportCache

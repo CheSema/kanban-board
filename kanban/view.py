@@ -92,7 +92,8 @@ def _status_rows(card, statuses: list, waiting) -> list:
     else:
         ci = _ci_line(card, statuses)   # a review card's PR is someone else's: only its CI state
         if ci:
-            tone = {"running": "wait", "green": "done"}.get(ci["state"], "done" if ci["verdict"] == "unrelated" else "todo")
+            # A failure on someone else's PR is the author's to fix: amber, not red.
+            tone = {"running": "wait", "green": "done"}.get(ci["state"], "done" if ci["verdict"] == "unrelated" else "wait")
             rows.append({"label": "CI", "parts": [{"pr": "", "text": ci["text"].removeprefix("CI "), "tone": tone,
                                                    "title": ""}]})
         queued = [s for s in statuses if s.kind == "pr" and s.state == "OPEN" and s.in_queue]
