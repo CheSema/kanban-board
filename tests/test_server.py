@@ -69,6 +69,34 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((own["card"]["id"], own["can_create"]), ("test-card", False))
         self.assertEqual(ask(f"{self.base}/card/no-such-card")["card"], None)
 
+    def test_card_for_prefers_the_card_that_has_the_page_as_its_source(self):
+        import urllib.parse
+        issue = "https://github.com/example-org/app/issues/8"
+        pr = "https://github.com/example-org/app/pull/9"
+        ask = lambda url: json.loads(self.get("/api/card-for?url=" + urllib.parse.quote(url, safe=""))[1])
+        save = lambda **kw: self.app.store.save(make_card(**kw), None)
+        # Saved in an order that the old "last match" rule gets wrong.
+        save(id="a-source", source=issue, updated="2026-12-01T10:00:00Z")
+        save(id="b-related", links=[issue], updated="2026-12-14T10:00:00Z")          # the issue is only related here
+        found = ask(issue + "#issuecomment-3")
+        self.assertEqual(found["card"]["id"], "a-source")
+        self.assertEqual([o["id"] for o in found["others"]], ["b-related"])           # the popup names the other cards
+        # A PR: the card whose work it is (a PR link) comes before a card that has it as its source (a review)?
+        # No: the source still wins, then a link.
+        save(id="c-review", kind="review", stage="to-review", source=pr, updated="2026-12-01T10:00:00Z")
+        save(id="d-work", stage="pr", links=[pr], updated="2026-12-14T10:00:00Z")
+        self.assertEqual(ask(pr + "/files")["card"]["id"], "c-review")
+        # The same rank: an open card before a done one, then the card that changed last.
+        save(id="e-done", stage="done", links=[issue], updated="2026-12-15T10:00:00Z")
+        save(id="f-newer", links=[issue], updated="2026-12-15T09:00:00Z")
+        card, mtime = self.app.store.load("a-source")
+        from dataclasses import replace
+        self.app.store.save(replace(card, source=None), mtime)                        # now nobody has it as the source
+        found = ask(issue)
+        self.assertEqual(found["card"]["id"], "f-newer")
+        self.assertEqual([o["id"] for o in found["others"]], ["b-related", "e-done"])
+        self.assertEqual(ask("https://example.com/")["others"], [])
+
     def test_the_board_extension_may_act_and_another_extension_may_not(self):
         from kanban.config import EXTENSION_ID
         ok, _ = self.post({"action": "wait", "card": "test-card", "text": "CI"}, token=self.token,

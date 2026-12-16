@@ -101,6 +101,9 @@ function cardView(data) {
         onclick: () => run(`Moved to ${sug.stage}`, "move", { card: card.id, mtime_ns: card.mtime_ns, stage: sug.stage }) },
         `→ ${sug.stage}`) : null),
     card.summary ? h("details", {}, h("summary", {}, "Summary"), h("div", {}, card.summary)) : null,
+    // Other cards that have this page (as a link, or older): the best match is shown above.
+    data.others && data.others.length ? h("div", { class: "others" }, h("span", { class: "label" }, "Also on"),
+      data.others.map(o => h("span", { class: "id", title: `${o.title} (${o.stage})`, onclick: () => openBoardPage(`/card/${o.id}`) }, o.id))) : null,
   ];
 }
 

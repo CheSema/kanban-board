@@ -141,19 +141,33 @@ class App:
 
     def card_for(self, url: str) -> dict:
         """The card of a browser page, for the Chrome extension: the card that has the page's issue, PR or
-        Slack thread as its source or a link, the user's move on it, and whether a card can be made."""
+        Slack thread, the user's move on it, and whether a card can be made. When several cards have the
+        page, the best one is `card` and the rest are `others`: a card with the page as its source comes
+        before a card that only links it; then an open card before a done one; then the card that changed
+        last."""
         source = newcard.page_source(url)
         own = _OWN_CARD_PAGE.match(url or "")   # the board's own page of a card
         board = self.board()
-        card = None
+        found = []
         for row in board["rows"]:
             for column in row["columns"]:
                 for c in column["cards"]:
-                    urls = {intake.norm_url(u) for u in [c["source"] or "", *(l["url"] for l in c["links"])] if u}
-                    if (own and c["id"] == own.group(1)) or (not own and source and source in urls):
-                        card = c
+                    if own:
+                        if c["id"] == own.group(1):
+                            found.append(((0, False, ""), c))
+                        continue
+                    if not source:
+                        continue
+                    is_source = bool(c["source"]) and intake.norm_url(c["source"]) == source
+                    if is_source or source in {intake.norm_url(l["url"]) for l in c["links"]}:
+                        found.append(((0 if is_source else 1, c["stage"] == "done", c["updated"] or ""), c))
+        # Rank, open first, then the newest change (a later time sorts first).
+        found.sort(key=lambda f: f[0][2], reverse=True)
+        found.sort(key=lambda f: f[0][:2])
+        card = found[0][1] if found else None
         move = next((m["action"] for m in board["my_move"] if card and m["id"] == card["id"]), None)
         return {"source": source, "card": card, "move": move,
+                "others": [{"id": c["id"], "title": c["title"], "stage": c["stage"]} for _, c in found[1:]],
                 "stages": list(stages_of(card["kind"])) if card else [],
                 "can_create": card is None and newcard.can_make(source), "my_move": board["my_move"][:8]}
 

@@ -56,6 +56,7 @@ Install: Chrome, `chrome://extensions`, turn on "Developer mode", "Load unpacked
 - The toolbar button has a dot when the page of the tab (a GitHub issue or PR, also its sub-pages such as `/files`) has a card. The dot is red when the next move on that card is yours.
 - A click opens a popup with the card: stage, next step, the status rows (CI, review, merge, backports), what is left, and the summary. The buttons: "Open card" (the card page; a tab that already shows it comes to the front), "Refresh" (a new summary), "Open session" or "New session", a stage list to move the card, and the suggested stage when the board has one.
 - A page of an issue, a PR or a Slack thread link (`.../archives/...`) without a card gets "Create card": the board reads the page and fills in the title, kind and priority.
+- When several cards have the page, the card with the page as its source wins; the popup names the others under "Also on".
 - Any other page shows the "My move" list.
 
 The extension talks only to `http://127.0.0.1:4747`. The board accepts actions from this extension only: its ID is fixed by the `key` in `extension/manifest.json`, and `config.json` can replace the list with `"extension_ids": [...]`.
