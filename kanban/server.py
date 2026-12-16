@@ -23,7 +23,7 @@ from kanban.view import Filters
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 STATIC = {"app.js": "text/javascript; charset=utf-8", "card.js": "text/javascript; charset=utf-8",
-          "style.css": "text/css; charset=utf-8"}
+          "style.css": "text/css; charset=utf-8", "icon.svg": "image/svg+xml"}
 MAX_BODY = 1 << 20
 PR_REFRESH_SECONDS = 60
 PARALLEL_RUNS = 3   # refresh runs at the same time (user, 2026-12-15: the queue must not run one by one)

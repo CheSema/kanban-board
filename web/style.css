@@ -13,6 +13,7 @@
 body { margin: 0; font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
 header { display: flex; align-items: center; gap: 16px; padding: 8px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 2; }
 h1 { font-size: 16px; margin: 0; }
+h1 img { vertical-align: -4px; margin-right: 6px; }
 h2 { font-size: 14px; margin: 8px 0; }
 #filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 #filters select[multiple] { height: 24px; }

@@ -330,6 +330,18 @@ class ServerTest(unittest.TestCase):
                 self.get(path)
             self.assertEqual(ctx.exception.code, 404)
 
+    def test_the_pages_have_the_board_icon(self):
+        import urllib.request
+        from kanban.server import WEB_DIR
+        icon = (WEB_DIR / "icon.svg").read_bytes()
+        (self.paths.board_home / "web" / "icon.svg").write_bytes(icon)
+        with urllib.request.urlopen(self.base + "/static/icon.svg") as r:
+            self.assertEqual((r.status, r.headers["Content-Type"], r.read()), (200, "image/svg+xml", icon))
+        for page in ("index.html", "card.html"):
+            self.assertIn('<link rel="icon" type="image/svg+xml" href="/static/icon.svg">', (WEB_DIR / page).read_text())
+        # The extension has its own copy (Chrome loads only its folder): the two stay the same picture.
+        self.assertEqual((WEB_DIR.parent / "extension" / "icons" / "icon.svg").read_bytes(), icon)
+
     def test_foreign_host_header_403(self):
         import http.client
         for path in ("/", "/api/board", "/api/version", "/static/app.js"):
