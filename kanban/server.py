@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from kanban import activity
+from kanban import activity, config
 from kanban.model import CardError
 from kanban.refresher import RunResult
 from kanban.store import CARD_ID_RE, ConflictError
@@ -92,6 +92,8 @@ def make_server(app, host: str = "127.0.0.1", port: int = 4747, web_dir: Path = 
                     return self._json(200, app.board(_filters(url.query)))
                 if url.path == "/api/activity":
                     return self._json(200, {"activity": activity.recent(app.paths)})
+                if url.path == "/api/card-for":
+                    return self._json(200, app.card_for(parse_qs(url.query).get("url", [""])[0]))
                 if url.path == "/api/report":
                     q = parse_qs(url.query)
                     try:
@@ -117,7 +119,10 @@ def make_server(app, host: str = "127.0.0.1", port: int = 4747, web_dir: Path = 
             return self._json(status, {"error": error})
 
         def _allowed(self) -> bool:
+            # The board's own pages, and the Chrome extensions the config allows (the browser sets the
+            # Origin of an extension; a web page cannot claim it).
             origins = {f"http://{name}" for name in self._local_names()}
+            origins |= {f"chrome-extension://{ext}" for ext in config.get().extension_ids}
             return (self._host_ok()
                     and secrets.compare_digest(self.headers.get("X-Board-Token", ""), token)
                     and self.headers.get("Origin", "") in origins)

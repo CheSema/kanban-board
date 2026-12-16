@@ -5,6 +5,7 @@ of the intake. A Slack thread cannot be read by the board itself: its card start
 title, and the first refresh run (which may read that one thread) sets the real title and the summary.
 """
 import json
+import re
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -15,6 +16,22 @@ from kanban.prstatus import is_issue_url, is_pr_url
 from kanban.store import Store
 
 PLACEHOLDER_TITLE = "Slack thread"   # a refresh run may replace exactly this title
+
+
+_GH_PAGE = re.compile(r"^(https://github\.com/[^/\s]+/[^/\s]+/(?:pull|issues)/\d+)(?:[/?#].*)?$")
+
+
+def page_source(url: str) -> str:
+    """The source a browser page stands for: the issue or PR of any of its sub-pages (/files, a comment
+    anchor), else the address itself in the form sources are compared in."""
+    m = _GH_PAGE.match((url or "").strip())
+    return m.group(1) if m else norm_url(url or "")
+
+
+def can_make(url: str) -> bool:
+    """from_source can make a card from this address."""
+    host = urlsplit(url).hostname or ""
+    return is_issue_url(url) or is_pr_url(url) or ((host == "slack.com" or host.endswith(".slack.com")) and "/archives/" in url)
 
 
 def _existing(store: Store, url: str):

@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Board",
+  "version": "1.0",
+  "description": "The card of the page you look at on your local kanban board: show it, refresh it, move it, or create it.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx7ZeRaagWlBB0gF7uIjUNgIG1lPea2BjuN7JJL6c7s+c2YA3q3ghQOhJlTYKIW/YwIVBttUSoZwWnnc9dsb+A4tGfEKHb/++o5Y/GNm3hWOxbtfK602yLcjoFrISCJ4uLXehq9I/bjtB+9XwxgJgOKggpiBqRCTIPEJsmvvUbgWAVW6Mtw2q5zhEoJJ9U8RLijW89ViBV/AyUmqeVp9Nh51HSdlqAwx562d4yZwsZkBiZkTfBLVmiEtJq7VTCgz6zU5L4SXZDALEXl9/D8/e1W1BS9Lz1Z5KcAuSYX3fdEMKLs7iYmZVcjMocj6EByg0kkzBt6Iog0GS7Kh58wVg6QIDAQAB",
+  "action": { "default_popup": "popup.html", "default_title": "Board: the card of this page" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["tabs"],
+  "host_permissions": ["http://127.0.0.1:4747/*"]
+}

@@ -197,3 +197,17 @@ The "New card" button asks one thing: the address of the source, or a title. `bo
 - Workgroup members of a review card (2026-12-15): a review card holds its PR as the source, so PR, Files and CI use that PR. Its Source member shows the issue linked on the card when it has one, else the same PR.
 - Review stages and who they are for (2026-12-15): `new` holds only suggested reviews. A review requested from the user starts in `to-review` (the intake). `taken` is only for a suggested review that a colleague reviewed first. A review card in `new` or `to-review`, suggested or requested, whose PR merged or closed moves to `done` with the note "Closed <date>: the PR is merged; no review from you.": no review is needed. A requested review stays where it is when a colleague reviews the PR, because the request still stands.
 - A suggested review becomes the user's (2026-12-15): when the hourly check finds that the user is an assignee of the PR of a suggested review in `new` or `to-review`, or that their review is requested on it, the card moves to `to-review`, loses its "suggested" origin (a colleague's review no longer moves it to `taken`), and gets P1 when the review is requested. The card body gets the line "Yours since <date>: ...".
+
+## Chrome extension (2026-12-16)
+
+Intent: actions on the board from the browser tab the user looks at, without a switch to the board page.
+
+Approaches considered: a toolbar popup (chosen: works on every page, no code runs inside GitHub or Slack pages), a panel injected into GitHub pages (rejected: it breaks when GitHub changes its page, and it needs a content script with access to the page), a bookmarklet (no badge, and the page's own security policy can block it).
+
+- `extension/` is a Manifest V3 extension with no content script. Permissions: `tabs` (the address of the active tab) and the host `http://127.0.0.1:4747/*`. It sends the address of the active tab to the local board only.
+- `GET /api/card-for?url=<page address>` answers `{source, card, move, stages, can_create, my_move}`. `source` is the issue or PR of the page (sub-pages and comment anchors removed). `card` is the card view of the card that has `source` as its source or a link, or of the board's own page `/card/<id>`. `move` is the user's move on it. `can_create` says that "new from source" can make a card. `my_move` is the first 8 rows of "My move".
+- The popup uses the same actions as the web page (`POST /api/action`): `refresh`, `move`, `new {source}`, `open`, `start`. It reads the action token from the board page and reads it again once after a 403 (the token changes when the server restarts). `blocked` and `deferred` are not in the stage list: they need a reason or a date, which the card page asks for.
+- The server accepts a POST with the origin `chrome-extension://<id>` only for the IDs in `extension_ids` of the local configuration; the default is the ID that the `key` in `extension/manifest.json` gives. The token is still required. Another extension, or a web page, gets 403.
+- The background worker sets the badge of a tab when the tab loads or becomes active: a dot when the page has a card, red when the move is the user's, nothing when the board does not answer.
+- Card text is put into the popup as text, never as HTML: it comes from GitHub and Slack.
+

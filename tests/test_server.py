@@ -49,6 +49,36 @@ class ServerTest(unittest.TestCase):
             self.get("/api/report?since=yesterday")
         self.assertEqual(ctx.exception.code, 400)
 
+    def test_card_for_a_page_address(self):
+        import urllib.parse
+        from dataclasses import replace
+        pr = "https://github.com/example-org/app/pull/5"
+        card, mtime = self.app.store.load("test-card")
+        self.app.store.save(replace(card, stage="code", links=[pr]), mtime)
+        ask = lambda url: json.loads(self.get("/api/card-for?url=" + urllib.parse.quote(url, safe=""))[1])
+        found = ask(pr + "/files")                      # a sub-page of the PR is the PR
+        self.assertEqual((found["card"]["id"], found["card"]["stage"], found["can_create"]), ("test-card", "code", False))
+        self.assertEqual(found["stages"][:3], ["new", "backlog", "investigate"])
+        self.assertEqual(found["move"], "Next step")    # the user's move on this card
+        other = ask("https://github.com/example-org/app/issues/6#issuecomment-1")
+        self.assertEqual((other["card"], other["can_create"], other["source"]),
+                         (None, True, "https://github.com/example-org/app/issues/6"))
+        self.assertEqual((ask("https://example.com/")["can_create"], ask("https://example.com/")["card"]), (False, None))
+        self.assertIn("my_move", other)
+        own = ask(f"{self.base}/card/test-card?x=1")       # the board's own page of a card is that card
+        self.assertEqual((own["card"]["id"], own["can_create"]), ("test-card", False))
+        self.assertEqual(ask(f"{self.base}/card/no-such-card")["card"], None)
+
+    def test_the_board_extension_may_act_and_another_extension_may_not(self):
+        from kanban.config import EXTENSION_ID
+        ok, _ = self.post({"action": "wait", "card": "test-card", "text": "CI"}, token=self.token,
+                          origin=f"chrome-extension://{EXTENSION_ID}")
+        self.assertEqual(ok, 200)
+        for origin in ("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", f"https://{EXTENSION_ID}"):
+            self.assertEqual(self.post({"action": "unwait", "card": "test-card"}, token=self.token, origin=origin)[0], 403)
+        self.assertEqual(self.post({"action": "unwait", "card": "test-card"},
+                                   origin=f"chrome-extension://{EXTENSION_ID}")[0], 403)      # no token
+
     def test_activity_endpoint(self):
         from kanban import activity
         activity.record(self.paths, {"time": "2026-12-14T09:00:00Z", "what": "intake", "card": None, "result": "ok",

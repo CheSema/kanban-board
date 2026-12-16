@@ -46,6 +46,19 @@ Design: `docs/specs/`.
 1. `install/install.sh` — creates the data folders, starts the web board at login, installs `/task`.
 2. `install/merge_settings.py` — adds the hooks of `install/hooks.json` and `cleanupPeriodDays` to `~/.claude/settings.json` (keeps existing hooks, writes a backup). New Claude sessions use the hooks.
 
+## Chrome extension
+
+The folder `extension/` is a Chrome extension that brings the board to the browser tab you look at.
+
+Install: Chrome, `chrome://extensions`, turn on "Developer mode", "Load unpacked", choose the folder `extension`. Pin the "Board" button to the toolbar.
+
+- The toolbar button has a dot when the page of the tab (a GitHub issue or PR, also its sub-pages such as `/files`) has a card. The dot is red when the next move on that card is yours.
+- A click opens a popup with the card: stage, next step, the status rows (CI, review, merge, backports), what is left, and the summary. The buttons: "Open card" (the card page; a tab that already shows it comes to the front), "Refresh" (a new summary), "Open session" or "New session", a stage list to move the card, and the suggested stage when the board has one.
+- A page of an issue, a PR or a Slack thread link (`.../archives/...`) without a card gets "Create card": the board reads the page and fills in the title, kind and priority.
+- Any other page shows the "My move" list.
+
+The extension talks only to `http://127.0.0.1:4747`. The board accepts actions from this extension only: its ID is fixed by the `key` in `extension/manifest.json`, and `config.json` can replace the list with `"extension_ids": [...]`.
+
 ## Tests
 
 `/opt/homebrew/bin/python3 -m unittest discover -s tests -v` (standard library only; Python 3.12+).

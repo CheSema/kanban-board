@@ -15,6 +15,7 @@ uses generic defaults. All keys are optional:
   bots             accounts that review as bots but that GitHub does not mark as bots
   ci_reports       {"owner/name": CI report page}; the CI member shows <page>?PR=<N>&sha=latest&name_0=PR
   default_dir      where new sessions start; memory_dir: the folder of the cards' memory notes
+  extension_ids    Chrome extensions that may send actions to the board (default: the board's own, see extension/)
 """
 import json
 import os
@@ -26,6 +27,8 @@ from kanban.paths import Paths
 
 _PR_OR_ISSUE = re.compile(r"^https://github\.com/([^/\s]+)/([^/\s]+)/(?:pull|issues)/(\d+)/?$")
 BACKPORT_HEAD = r"^(backport|cherrypick)/(?:.+/)?(\d+(?:\.\d+)*)/(\d+)$"
+# The ID of the board's Chrome extension (extension/): Chrome derives it from the public key in its manifest.
+EXTENSION_ID = "ggilibfbmmeflceofiiigkigknbigggh"
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,7 @@ class Config:
     ci_reports: dict = field(default_factory=dict)
     default_dir: str = os.path.expanduser("~")
     memory_dir: str = ""
+    extension_ids: frozenset = frozenset({EXTENSION_ID})
 
     @classmethod
     def load(cls, paths: Paths) -> "Config":
@@ -67,7 +71,7 @@ class Config:
                 raise ValueError(f"unknown keys: {', '.join(sorted(unknown))}")
             fields = dict(data)
             fields["repos"] = {name: RepoRule(**rule) for name, rule in (data.get("repos") or {}).items()}
-            for key in ("security_labels", "crash_labels", "bots"):
+            for key in ("security_labels", "crash_labels", "bots", "extension_ids"):
                 if key in data:
                     fields[key] = frozenset(str(x).lower() for x in data[key])
             for key in ("default_dir", "memory_dir"):

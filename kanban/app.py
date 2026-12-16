@@ -9,25 +9,26 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Callable, Optional
 
-from kanban import actions, config, journal, newcard, report, view
+from kanban import actions, config, intake, journal, newcard, report, view
 from kanban.backports import BackportCache
 from kanban.fsutil import atomic_write
 from kanban.launcher import Launcher
 from kanban.live import LiveRegistry
-from kanban.model import DEFAULT_PRIORITY, SIDE_STAGES, Card, row_of
+from kanban.model import DEFAULT_PRIORITY, SIDE_STAGES, Card, row_of, stages_of
 from kanban.paths import Paths
 from kanban.prstatus import PRStatusCache, failing_key, gh_json, is_issue_url, is_pr_url, pr_left
+from kanban.refresher import read_status
+from kanban.sessions import SessionIndex
+from kanban.store import Store
 
 _RUN_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/(\d+)(?:/job/\d+)?$")
+_OWN_CARD_PAGE = re.compile(r"^http://(?:127\.0\.0\.1|localhost)(?::\d+)?/card/([A-Za-z0-9._-]+)(?:[/?#].*)?$")   # a card's page on the board
 _REPO_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pull|issues)/\d+$")
 
 
 def _repo_of(url: str):
     m = _REPO_RE.match(url)
     return m.group(1) if m else None
-from kanban.refresher import read_status
-from kanban.sessions import SessionIndex
-from kanban.store import Store
 
 
 class App:
@@ -114,6 +115,24 @@ class App:
 
     # Review cards nobody has taken up yet: their PRs are re-read hourly, not every 10 minutes.
     SLOW_REVIEW_STAGES = ("new", "taken")
+
+    def card_for(self, url: str) -> dict:
+        """The card of a browser page, for the Chrome extension: the card that has the page's issue, PR or
+        Slack thread as its source or a link, the user's move on it, and whether a card can be made."""
+        source = newcard.page_source(url)
+        own = _OWN_CARD_PAGE.match(url or "")   # the board's own page of a card
+        board = self.board()
+        card = None
+        for row in board["rows"]:
+            for column in row["columns"]:
+                for c in column["cards"]:
+                    urls = {intake.norm_url(u) for u in [c["source"] or "", *(l["url"] for l in c["links"])] if u}
+                    if (own and c["id"] == own.group(1)) or (not own and source and source in urls):
+                        card = c
+        move = next((m["action"] for m in board["my_move"] if card and m["id"] == card["id"]), None)
+        return {"source": source, "card": card, "move": move,
+                "stages": list(stages_of(card["kind"])) if card else [],
+                "can_create": card is None and newcard.can_make(source), "my_move": board["my_move"][:8]}
 
     def report(self, since: Optional[str] = None, until: Optional[str] = None) -> dict:
         """The work report for since..until (YYYY-MM-DD, both included; default: this week from Monday)."""
