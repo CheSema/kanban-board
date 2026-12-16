@@ -330,6 +330,18 @@ class ServerTest(unittest.TestCase):
                 self.get(path)
             self.assertEqual(ctx.exception.code, 404)
 
+    def test_a_page_for_a_workgroup_member_with_nothing_to_show(self):
+        import urllib.error
+        status, html = self.get("/card/test-card/none/pr")
+        self.assertEqual(status, 200)
+        for text in ("This card has no PR yet.", '<a href="/card/test-card">', "test-card"):
+            self.assertIn(text, html)
+        self.assertIn("has no source", self.get("/card/test-card/none/source")[1])
+        for path in ("/card/test-card/none/other", "/card/test-card/none/", "/card/x%3Cb%3E/none/pr"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.get(path)
+            self.assertEqual(ctx.exception.code, 404)
+
     def test_the_pages_have_the_board_icon(self):
         import urllib.request
         from kanban.server import WEB_DIR

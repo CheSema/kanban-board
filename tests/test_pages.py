@@ -31,8 +31,16 @@ class PagesTest(unittest.TestCase):
         pages = card_pages(make_card(kind="review", stage="to-review", source=PUB, links=[issue]), self.prs)
         self.assertEqual((pages["source"], pages["pr"]), (issue, PUB))
 
-    def test_no_pr_shows_the_card_page(self):
-        self.assertEqual(card_pages(make_card(), self.prs)["ci"], "http://127.0.0.1:4747/card/test-card")
+    def test_a_member_with_nothing_to_show_gets_a_page_that_says_so(self):
+        card = "http://127.0.0.1:4747/card/test-card"
+        pages = card_pages(make_card(), self.prs)                         # no source, no PR
+        self.assertEqual(pages, {"card": card, "source": card + "/none/source", "pr": card + "/none/pr",
+                                 "files": card + "/none/files", "ci": card + "/none/ci", "browser": card})
+        pages = card_pages(make_card(links=[PUB]), self.prs)              # a PR is not the source of a work card
+        self.assertEqual((pages["source"], pages["pr"], pages["browser"]), (card + "/none/source", PUB, PUB))
+        issue = "https://github.com/example-org/app/issues/9"
+        pages = card_pages(make_card(source=issue), self.prs)
+        self.assertEqual((pages["source"], pages["pr"], pages["browser"]), (issue, card + "/none/pr", issue))
 
 
 if __name__ == "__main__":

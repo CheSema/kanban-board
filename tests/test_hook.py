@@ -285,14 +285,59 @@ class HookTest(unittest.TestCase):
         pages = self.shown()
         self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="/task test-card")
         card = "http://127.0.0.1:4747/card/test-card"
-        self.assertEqual({p[1]: p[3] for p in pages}, {"Card": card, "Source": card, "PR": card, "Files": card,
-                                                        "CI": card, "Browser": card})
+        self.assertEqual({p[1]: p[3] for p in pages}, {"Card": card, "Source": card + "/none/source", "PR": card + "/none/pr",
+                                                        "Files": card + "/none/files", "CI": card + "/none/ci", "Browser": card})
         link = "https://github.com/example-org/app/pull/2"          # its state is not read yet: still the PR
         self.store.save(make_card(id="other", links=[link]), None)
         pages.clear()
         self.run_event(hook_event_name="UserPromptSubmit", session_id=B, prompt="/task other")
         self.assertEqual({p[1]: p[3] for p in pages}["PR"], link)
-        self.assertEqual({p[1]: p[3] for p in pages}["Source"], link)
+        self.assertEqual({p[1]: p[3] for p in pages}["Source"], "http://127.0.0.1:4747/card/other/none/source")
+        self.assertEqual({p[1]: p[3] for p in pages}["Browser"], link)
+
+    def test_a_prompt_sends_only_the_pages_that_changed(self):
+        from dataclasses import replace
+        src = "https://github.com/example-org/app/issues/1"
+        self.store.save(make_card(source=src, sessions=[make_session(1, id=A)]), None)
+        pages = self.shown()
+        prompt = lambda: self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
+        self.run_event(hook_event_name="SessionStart", session_id=A, cwd="/x", source="startup")
+        self.assertEqual(len(pages), 6)
+        pages.clear()
+        prompt()
+        self.assertEqual(pages, [])                                    # nothing changed: the tabs are left alone
+        pr = "https://github.com/example-org/app/pull/7"               # the session opened a PR
+        card, mtime = self.store.load("test-card")
+        self.store.save(replace(card, links=[pr]), mtime)
+        prompt()
+        self.assertEqual([(p[1], p[3]) for p in pages], [("PR", pr), ("Files", pr + "/files"),
+                                                          ("CI", "https://ci.example.com/report.html?PR=7&sha=latest&name_0=PR")])
+        pages.clear()
+        prompt()
+        self.assertEqual(pages, [])
+
+    def test_a_prompt_sets_all_pages_of_a_session_that_never_got_them(self):
+        self.store.save(make_card(sessions=[make_session(1, id=A)]), None)   # a session from before, or after /clear
+        pages = self.shown()
+        self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
+        self.assertEqual([p[1] for p in pages], ["Card", "Source", "PR", "Files", "CI", "Browser"])
+
+    def test_a_prompt_in_a_tab_without_a_workgroup_tries_once_and_starts_no_helper(self):
+        import subprocess
+        self.store.save(make_card(sessions=[make_session(1, id=A)]), None)
+        calls, later = [], []
+
+        def not_in_one(iterm, peer, variable, url):
+            calls.append(peer)
+            raise subprocess.CalledProcessError(1, ["it2"], stderr="This session isn’t in a workgroup.")
+        self.deps.show_page = not_in_one
+        self.deps.later = lambda iterm, session_id: later.append(session_id)
+        self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
+        self.assertEqual((calls, later), (["Card"], []))
+        hook.tab_setup(self.paths, "TAB-1", A, show=not_in_one, name=lambda iterm, n: None, sleep=lambda s: None)
+        calls.clear()                                                  # the helper gave up on this tab
+        self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
+        self.assertEqual(calls, [])                                    # no try at every prompt
 
     def test_no_page_for_unlinked_cleared_or_non_iterm_sessions(self):
         self.store.save(make_card(source="https://github.com/example-org/app/issues/3"), None)
@@ -335,10 +380,15 @@ class HookTest(unittest.TestCase):
         self.assertEqual(shown, ["Card", "Source", "PR", "Files", "CI", "Browser"])
         self.assertEqual(named, [("TAB-1", "test-card: fix")])            # after the workgroup named the tab "Chat"
         self.assertEqual(len(slept), 2)
+        shown.clear()
+        self.deps.show_page = show
+        self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
+        self.assertEqual(shown, [])                                        # the helper's pages are the sent ones
         slept.clear()
-        state["tries"] = -100                                              # never in a workgroup: give up quietly
-        hook.tab_setup(self.paths, "TAB-1", A, show=show, name=lambda iterm, n: named.append(n), sleep=slept.append)
+        state["tries"] = -100                                              # never in a workgroup: give up, and say so
+        hook.tab_setup(self.paths, "TAB-2", A, show=show, name=lambda iterm, n: named.append(n), sleep=slept.append)
         self.assertEqual((len(slept), len(named)), (hook.SETUP_TRIES, 1))
+        self.assertIn(f"tab TAB-2 of {A} is not in a workgroup after {hook.SETUP_TRIES} s", self.paths.hook_log.read_text())
 
     def test_a_member_the_workgroup_does_not_have_is_skipped_quietly(self):
         import subprocess

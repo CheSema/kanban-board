@@ -26,7 +26,7 @@ from kanban import actions
 from kanban.live import LiveRecord, LiveRegistry
 from kanban.brief import Reminders, card_brief
 from kanban.naming import AppliedNames, card_for, name_for
-from kanban.pages import MEMBERS, card_pages
+from kanban.pages import MEMBERS, SentPages, card_pages
 from kanban.prstatus import PRStatusCache
 from kanban.paths import Paths
 from kanban.sessions import SessionIndex
@@ -87,10 +87,21 @@ def _name_tab(deps: "HookDeps", env: Mapping[str, str], cards: list, session_id:
         log(deps.paths, f"name the tab of {session_id}: {e}")
 
 
-def _set_pages(paths: Paths, show: Callable, iterm_session: str, urls: dict, session_id: str) -> bool:
+def _set_pages(paths: Paths, show: Callable, iterm_session: str, urls: dict, session_id: str,
+               changed_only: bool = False) -> bool:
     """Point the workgroup members at the card's pages. False: the tab is not in its workgroup yet.
-    A member the workgroup does not have is skipped."""
+    A member the workgroup does not have is skipped. changed_only: send only the pages that differ from
+    the ones this tab got before, and nothing to a tab that is known to be in no workgroup."""
+    sent = SentPages(paths)
+    last = sent.get(session_id) if changed_only else {}
+    if last.get("iterm") != iterm_session:
+        last = {}
+    if last.get("workgroup") is False:
+        return False
+    before = last.get("pages", {})
     for peer, variable, key in MEMBERS:
+        if before.get(peer) == urls[key]:
+            continue
         try:
             show(iterm_session, peer, variable, urls[key])
         except Exception as e:   # no iTerm2, no such member: the session goes on
@@ -99,12 +110,14 @@ def _set_pages(paths: Paths, show: Callable, iterm_session: str, urls: dict, ses
                 return False     # iTerm2 puts the tab into the workgroup a moment after Claude starts
             if "has no member named" not in detail:
                 log(paths, f"show {urls[key]} in {peer} for {session_id}: {detail or e}")
+    sent.set(session_id, iterm_session, {peer: urls[key] for peer, _, key in MEMBERS})
     return True
 
 
-def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, card=None) -> None:
+def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, card=None, update: bool = False) -> None:
     """Point the members of the session's workgroup (Card, Source, PR, Files, CI) at the card's pages.
-    When the tab is not in the workgroup yet, a background helper finishes it (see tab_setup)."""
+    When the tab is not in the workgroup yet, a background helper finishes it (see tab_setup).
+    update (every prompt): only the pages that changed since the tab got them, and no helper."""
     if deps.show_page is None:
         return
     iterm = env.get("ITERM_SESSION_ID", "")
@@ -116,9 +129,10 @@ def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, c
     if card is None:
         return
     iterm_session = iterm.split(":", 1)[1]
-    if not _set_pages(deps.paths, deps.show_page, iterm_session, card_pages(card, PRStatusCache(deps.paths)), session_id):
-        if deps.later is not None:
-            deps.later(iterm_session, session_id)
+    done = _set_pages(deps.paths, deps.show_page, iterm_session, card_pages(card, PRStatusCache(deps.paths)), session_id,
+                      changed_only=update)
+    if not done and not update and deps.later is not None:
+        deps.later(iterm_session, session_id)
 
 
 SETUP_TRIES = 30   # one a second
@@ -142,6 +156,9 @@ def tab_setup(paths: Paths, iterm_session: str, session_id: str, show: Callable 
                 log(paths, f"name the tab of {session_id}: {e}")
             return
         sleep(1)
+    # Remembered, so that the prompts of this session do not try again one by one.
+    SentPages(paths).set(session_id, iterm_session, {}, workgroup=False)
+    log(paths, f"tab {iterm_session} of {session_id} is not in a workgroup after {SETUP_TRIES} s: its members have no pages")
 
 
 def finish_tab_later(iterm_session: str, session_id: str) -> None:
@@ -288,6 +305,8 @@ def handle(event: dict, env: Mapping[str, str], deps: HookDeps):
         title = _new_title(deps, cards, session_id)
         if title:
             _name_tab(deps, env, cards, session_id)   # the name changed (a new role, a new link)
+        if found:
+            _show_card_page(deps, env, session_id, found[0], update=True)   # a new PR or source reaches its tab
         return 0, "", _output(name, title=title, context=reminder)
     return 0, "", None
 

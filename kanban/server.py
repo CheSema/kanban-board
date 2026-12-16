@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from kanban import activity, config
 from kanban.model import CardError
+from kanban.pages import NOTHING
 from kanban.refresher import RunResult
 from kanban.store import CARD_ID_RE, ConflictError
 from kanban.view import Filters
@@ -39,6 +40,18 @@ def _filters(query: str) -> Filters:
         return frozenset(x for v in q.get(name, []) for x in v.split(",") if x)
     return Filters(kinds=items("kind"), priorities=items("priority"),
                    my_move=q.get("my_move", ["0"])[0] == "1", text=q.get("q", [""])[0])
+
+
+def _nothing_page(card_id: str, what: str) -> str:
+    """The page of an iTerm2 workgroup member when the card has nothing for it. The card id is checked
+    by the caller (CARD_ID_RE), so it is safe inside HTML."""
+    headline, hint = NOTHING[what]
+    return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            f'<title>{card_id}: nothing to show</title>\n'
+            '<link rel="icon" type="image/svg+xml" href="/static/icon.svg">\n'
+            '<link rel="stylesheet" href="/static/style.css">\n</head>\n<body class="nothing-page">\n<main>\n'
+            f'<h1>{headline}</h1>\n<p>{hint.format(id=card_id).replace("<", "&lt;").replace(">", "&gt;")}</p>\n'
+            f'<p><a href="/card/{card_id}">Open the card {card_id}</a></p>\n</main>\n</body>\n</html>\n')
 
 
 def make_server(app, host: str = "127.0.0.1", port: int = 4747, web_dir: Path = WEB_DIR) -> ThreadingHTTPServer:
@@ -82,6 +95,11 @@ def make_server(app, host: str = "127.0.0.1", port: int = 4747, web_dir: Path = 
                     page = "index.html"
                 elif url.path.startswith("/card/") and CARD_ID_RE.match(url.path[len("/card/"):]):
                     page = "card.html"   # the card page: the script reads the card id from the path
+                parts = url.path.split("/")   # /card/<id>/none/<what>: a workgroup member with nothing to show
+                if (len(parts) == 5 and parts[1] == "card" and parts[3] == "none" and parts[4] in NOTHING
+                        and CARD_ID_RE.match(parts[2])):
+                    return self._send(200, _nothing_page(parts[2], parts[4]).encode("utf-8"), "text/html; charset=utf-8",
+                                      {"Content-Security-Policy": CSP})
                 if page:
                     html = (web_dir / page).read_text(encoding="utf-8").replace("{{TOKEN}}", token)
                     return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {"Content-Security-Policy": CSP})

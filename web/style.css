@@ -122,6 +122,9 @@ button.small { font-size: 11px; padding: 0 6px; margin-top: 4px; }
 .badge.fit-no { opacity: 0.6; }
 
 /* ---------- card page (/card/<id>) ---------- */
+.nothing-page main { max-width: 640px; margin: 15vh auto 0; padding: 0 24px; }
+.nothing-page h1 { font-size: 20px; margin: 0 0 8px; }
+.nothing-page p { color: var(--muted); }
 #card-page { max-width: 1440px; margin: 0 auto; padding: 12px 24px 48px; }
 .cp-nav { display: flex; gap: 14px; align-items: baseline; color: var(--muted); }
 .cp-nav a { color: var(--accent); text-decoration: none; font-weight: 600; }
