@@ -68,12 +68,13 @@ class SentPages:
         return self.dir / session_id
 
     def get(self, session_id: str) -> dict:
-        """{"iterm": the tab, "pages": {member: url}, "workgroup": False when the tab is in none}; {} when
-        nothing was sent."""
+        """{"iterm": the tab, "pages": {member: url}, "form": the spelling of the last full send ("" or
+        "#"), "workgroup": False when the tab is in none}; {} when nothing was sent."""
         try:
             return json.loads(self._file(session_id).read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
             return {}
 
-    def set(self, session_id: str, iterm_session: str, pages: dict, workgroup: bool = True) -> None:
-        atomic_write(self._file(session_id), json.dumps({"iterm": iterm_session, "pages": pages, "workgroup": workgroup}))
+    def set(self, session_id: str, iterm_session: str, pages: dict, workgroup: bool = True, form: str = "") -> None:
+        atomic_write(self._file(session_id), json.dumps({"iterm": iterm_session, "pages": pages, "workgroup": workgroup,
+                                                         "form": form}))

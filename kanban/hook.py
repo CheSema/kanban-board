@@ -93,24 +93,37 @@ def _not_in_workgroup(e: Exception) -> bool:
     return "in a workgroup" in detail and "member named" not in detail
 
 
+def _spelled(url: str, form: str) -> str:
+    """The same page in another spelling: an empty fragment added. An address with its own fragment stays."""
+    return url if "#" in url else url + form
+
+
 def _set_pages(paths: Paths, show: Callable, iterm_session: str, urls: dict, session_id: str,
                changed_only: bool = False) -> bool:
     """Point the workgroup members at the card's pages. False: the tab is not in its workgroup yet.
-    A member the workgroup does not have is skipped. changed_only: send only the pages that differ from
-    the ones this tab got before, and nothing to a tab that is known to be in no workgroup.
-    A page that iTerm2 did not take is not recorded: the next prompt sends it again."""
+    A member the workgroup does not have is skipped. A page that iTerm2 did not take is not recorded:
+    the next prompt sends it again.
+
+    changed_only (every prompt): send only the pages that differ from the ones this tab got before, and
+    nothing to a tab that is known to be in no workgroup.
+    Otherwise every page is sent, and in another spelling than the last time (with or without an empty
+    fragment): iTerm2 can lose a page, and it does not load an address that it believes it has loaded.
+    A member that shows the page stays on it: only the fragment changes."""
     sent = SentPages(paths)
-    last = sent.get(session_id) if changed_only else {}
+    last = sent.get(session_id)
     if last.get("iterm") != iterm_session:
         last = {}
-    if last.get("workgroup") is False:
+    if changed_only and last.get("workgroup") is False:
         return False
     got = dict(last.get("pages", {}))
+    form = last.get("form", "")
+    if not changed_only:
+        form = "#" if got and form == "" else ""
     for peer, variable, key in MEMBERS:
-        if got.get(peer) == urls[key]:
+        if changed_only and got.get(peer) == urls[key]:
             continue
         try:
-            show(iterm_session, peer, variable, urls[key])
+            show(iterm_session, peer, variable, _spelled(urls[key], form))
         except Exception as e:   # no iTerm2, no such member: the session goes on
             if _not_in_workgroup(e):
                 return False     # iTerm2 puts the tab into the workgroup a moment after Claude starts
@@ -122,7 +135,7 @@ def _set_pages(paths: Paths, show: Callable, iterm_session: str, urls: dict, ses
                     break        # iTerm2 does not answer: no wait for every member
                 continue
         got[peer] = urls[key]
-    sent.set(session_id, iterm_session, got)
+    sent.set(session_id, iterm_session, got, form=form)
     return True
 
 
@@ -155,6 +168,7 @@ def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, c
 POLL_SECONDS = 0.25  # between two questions "is the tab in its workgroup?"
 SETUP_TRIES = 100    # about 30 seconds with the time of the questions
 SETTLE_SECONDS = 4   # from "the tab is in its workgroup" to "its members are ready"
+REPAIR_SECONDS = 6   # then to the second pass, which repairs the pages that iTerm2 lost all the same
 PROBE_VARIABLE = "user.boardProbe"   # a variable no member shows
 
 
@@ -200,6 +214,13 @@ def tab_setup(paths: Paths, iterm_session: str, session_id: str, show: Callable 
         name(iterm_session, clean)
     except Exception as e:
         log(paths, f"name the tab of {session_id}: {e}")
+    # The fixed wait above is a guess: on a busy machine iTerm2 is not ready, or the user opened a member
+    # before its page came, and the member stays blank. The second pass sends every page again in another
+    # spelling; a member that shows its page keeps it.
+    sleep(REPAIR_SECONDS)
+    found = card_for([c for c, _ in store.load_all().cards], session_id)
+    if found is not None:
+        _set_pages(paths, show, iterm_session, card_pages(found[0], PRStatusCache(paths)), session_id)
 
 
 def finish_tab_later(iterm_session: str, session_id: str) -> None:
