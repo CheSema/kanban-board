@@ -87,36 +87,50 @@ def _name_tab(deps: "HookDeps", env: Mapping[str, str], cards: list, session_id:
         log(deps.paths, f"name the tab of {session_id}: {e}")
 
 
+def _not_in_workgroup(e: Exception) -> bool:
+    """The it2 error of a tab that is in no workgroup (yet)."""
+    detail = " ".join(str(getattr(e, "stderr", "") or "").split())
+    return "in a workgroup" in detail and "member named" not in detail
+
+
 def _set_pages(paths: Paths, show: Callable, iterm_session: str, urls: dict, session_id: str,
                changed_only: bool = False) -> bool:
     """Point the workgroup members at the card's pages. False: the tab is not in its workgroup yet.
     A member the workgroup does not have is skipped. changed_only: send only the pages that differ from
-    the ones this tab got before, and nothing to a tab that is known to be in no workgroup."""
+    the ones this tab got before, and nothing to a tab that is known to be in no workgroup.
+    A page that iTerm2 did not take is not recorded: the next prompt sends it again."""
     sent = SentPages(paths)
     last = sent.get(session_id) if changed_only else {}
     if last.get("iterm") != iterm_session:
         last = {}
     if last.get("workgroup") is False:
         return False
-    before = last.get("pages", {})
+    got = dict(last.get("pages", {}))
     for peer, variable, key in MEMBERS:
-        if before.get(peer) == urls[key]:
+        if got.get(peer) == urls[key]:
             continue
         try:
             show(iterm_session, peer, variable, urls[key])
         except Exception as e:   # no iTerm2, no such member: the session goes on
-            detail = " ".join(str(getattr(e, "stderr", "") or "").split())
-            if "in a workgroup" in detail and "member named" not in detail:
+            if _not_in_workgroup(e):
                 return False     # iTerm2 puts the tab into the workgroup a moment after Claude starts
+            detail = " ".join(str(getattr(e, "stderr", "") or "").split())
             if "has no member named" not in detail:
+                got.pop(peer, None)
                 log(paths, f"show {urls[key]} in {peer} for {session_id}: {detail or e}")
-    sent.set(session_id, iterm_session, {peer: urls[key] for peer, _, key in MEMBERS})
+                if isinstance(e, subprocess.TimeoutExpired):
+                    break        # iTerm2 does not answer: no wait for every member
+                continue
+        got[peer] = urls[key]
+    sent.set(session_id, iterm_session, got)
     return True
 
 
-def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, card=None, update: bool = False) -> None:
+def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, card=None, update: bool = False,
+                    starting: bool = False) -> None:
     """Point the members of the session's workgroup (Card, Source, PR, Files, CI) at the card's pages.
-    When the tab is not in the workgroup yet, a background helper finishes it (see tab_setup).
+    starting (a session start): the tab may be new, and iTerm2 loses a page that is set before the tab's
+    members are ready, so the background helper sets the pages when the tab is ready (see tab_setup).
     update (every prompt): only the pages that changed since the tab got them, and no helper."""
     if deps.show_page is None:
         return
@@ -129,36 +143,62 @@ def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, c
     if card is None:
         return
     iterm_session = iterm.split(":", 1)[1]
+    if starting and deps.later is not None:
+        deps.later(iterm_session, session_id)
+        return
     done = _set_pages(deps.paths, deps.show_page, iterm_session, card_pages(card, PRStatusCache(deps.paths)), session_id,
                       changed_only=update)
     if not done and not update and deps.later is not None:
         deps.later(iterm_session, session_id)
 
 
-SETUP_TRIES = 30   # one a second
+SETUP_TRIES = 30     # one a second
+SETTLE_SECONDS = 4   # from "the tab is in its workgroup" to "its members are ready"
+PROBE_VARIABLE = "user.boardProbe"   # a variable no member shows
+
+
+def _in_workgroup(show: Callable, iterm_session: str) -> bool:
+    """Asks iTerm2 with a variable that no member shows. A page variable would do harm here: iTerm2
+    (3.7.10) loses the page of a member when the page is set before the member is ready, and it does
+    not load the same address a second time."""
+    try:
+        show(iterm_session, MEMBERS[0][0], PROBE_VARIABLE, "1")
+    except Exception as e:
+        return "has no member named" in " ".join(str(getattr(e, "stderr", "") or "").split())
+    return True
 
 
 def tab_setup(paths: Paths, iterm_session: str, session_id: str, show: Callable = show_in_workgroup,
               name: Callable = name_iterm_tab, sleep: Callable = time.sleep) -> None:
-    """Wait until the session's tab is in its workgroup, then set the members' pages and the tab name
-    (the workgroup names the tab "Chat" when it takes it in). Run by the background helper."""
+    """Wait until the session's tab is in its workgroup and the workgroup has made its members, then set
+    the members' pages and the tab name (the workgroup names the tab "Chat" when it takes it in).
+    Run by the background helper."""
     store = Store(paths)
     for _ in range(SETUP_TRIES):
-        cards = [c for c, _ in store.load_all().cards]
-        found = card_for(cards, session_id)
-        if found is None:
+        if card_for([c for c, _ in store.load_all().cards], session_id) is None:
             return
-        if _set_pages(paths, show, iterm_session, card_pages(found[0], PRStatusCache(paths)), session_id):
-            clean = "".join(ch for ch in name_for(cards, session_id) if ch.isprintable())[:TAB_NAME_MAX]
-            try:
-                name(iterm_session, clean)
-            except Exception as e:
-                log(paths, f"name the tab of {session_id}: {e}")
-            return
+        if _in_workgroup(show, iterm_session):
+            break
         sleep(1)
-    # Remembered, so that the prompts of this session do not try again one by one.
-    SentPages(paths).set(session_id, iterm_session, {}, workgroup=False)
-    log(paths, f"tab {iterm_session} of {session_id} is not in a workgroup after {SETUP_TRIES} s: its members have no pages")
+    else:
+        # Remembered, so that the prompts of this session do not try again one by one.
+        SentPages(paths).set(session_id, iterm_session, {}, workgroup=False)
+        log(paths, f"tab {iterm_session} of {session_id} is not in a workgroup after {SETUP_TRIES} s: its members have no pages")
+        return
+    # iTerm2 makes the members one after another, and it has no sign for "all are ready".
+    sleep(SETTLE_SECONDS)
+    cards = [c for c, _ in store.load_all().cards]
+    found = card_for(cards, session_id)
+    if found is None:
+        return
+    if not _set_pages(paths, show, iterm_session, card_pages(found[0], PRStatusCache(paths)), session_id):
+        log(paths, f"tab {iterm_session} of {session_id} left its workgroup before it got its pages")
+        return
+    clean = "".join(ch for ch in name_for(cards, session_id) if ch.isprintable())[:TAB_NAME_MAX]
+    try:
+        name(iterm_session, clean)
+    except Exception as e:
+        log(paths, f"name the tab of {session_id}: {e}")
 
 
 def finish_tab_later(iterm_session: str, session_id: str) -> None:
@@ -274,7 +314,7 @@ def handle(event: dict, env: Mapping[str, str], deps: HookDeps):
         _name_tab(deps, env, cards, session_id)   # at every start: a resumed session is in a new tab
         if event.get("source") not in TITLE_SOURCES:
             return 0, "", _output(name, context=brief)   # after /clear the next prompt names the session
-        _show_card_page(deps, env, session_id)
+        _show_card_page(deps, env, session_id, starting=True)
         return 0, "", _output(name, title=_new_title(deps, cards, session_id), context=brief)
     if name == "SessionEnd":
         deps.registry.end(session_id, event.get("reason", ""), deps.claude_pid or 0)

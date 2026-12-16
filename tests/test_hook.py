@@ -348,47 +348,81 @@ class HookTest(unittest.TestCase):
         hook.handle({"hook_event_name": "SessionStart", "session_id": B, "cwd": "/x", "source": "startup"}, {}, self.deps)
         self.assertEqual(pages, [])
 
-    def test_a_tab_not_in_the_workgroup_yet_is_finished_later(self):
-        import subprocess
+    def test_a_starting_session_leaves_the_pages_to_the_helper(self):
+        # iTerm2 creates the members of a new tab one after another; a page set before its member is
+        # ready is lost. So the start sets no page: the helper does it when the tab is ready.
         self.store.save(make_card(sessions=[make_session(1, id=A, role="fix")]), None)
-        calls, later = [], []
-
-        def not_yet(iterm, peer, variable, url):
-            calls.append(peer)
-            raise subprocess.CalledProcessError(1, ["it2"], stderr="Error: Couldn’t set user.cardURL on workgroup "
-                                                "member Card: This session isn’t in a workgroup.")
-        self.deps.show_page = not_yet
+        pages, later = self.shown(), []
         self.deps.later = lambda iterm, session_id: later.append((iterm, session_id))
         self.run_event(hook_event_name="SessionStart", session_id=A, cwd="/x", source="resume")
-        self.assertEqual((calls, later), (["Card"], [("TAB-1", A)]))       # one try, then the helper takes over
+        self.assertEqual((pages, later), ([], [("TAB-1", A)]))
         self.assertFalse(self.paths.hook_log.exists())
 
-    def test_tab_setup_waits_for_the_workgroup_then_sets_pages_and_name(self):
+    def test_tab_setup_waits_for_the_workgroup_and_its_members_then_sets_pages_and_name(self):
         import subprocess
         self.store.save(make_card(sessions=[make_session(1, id=A, role="fix")]), None)
         state = {"tries": 0}
-        shown, named, slept = [], [], []
+        calls, named, slept = [], [], []
 
         def show(iterm, peer, variable, url):
-            if peer == "Card":
+            if variable == hook.PROBE_VARIABLE:
                 state["tries"] += 1
-            if state["tries"] < 3:
-                raise subprocess.CalledProcessError(1, ["it2"], stderr="This session isn’t in a workgroup.")
-            shown.append(peer)
-        hook.tab_setup(self.paths, "TAB-1", A, show=show, name=lambda iterm, n: named.append((iterm, n)),
+                if state["tries"] < 3:
+                    raise subprocess.CalledProcessError(1, ["it2"], stderr="This session isn’t in a workgroup.")
+            calls.append((peer, variable, len(slept)))
+        hook.tab_setup(self.paths, "TAB-1", A, show=show, name=lambda iterm, n: named.append((iterm, n, len(slept))),
                        sleep=slept.append)
-        self.assertEqual(shown, ["Card", "Source", "PR", "Files", "CI", "Browser"])
-        self.assertEqual(named, [("TAB-1", "test-card: fix")])            # after the workgroup named the tab "Chat"
-        self.assertEqual(len(slept), 2)
-        shown.clear()
+        # The probe is a variable no member shows: it must not use up the page of a member.
+        self.assertEqual(calls[0], ("Card", hook.PROBE_VARIABLE, 2))
+        self.assertEqual(slept, [1, 1, hook.SETTLE_SECONDS])              # in the workgroup, then time for its members
+        self.assertEqual([c[:2] for c in calls[1:]], [("Card", "user.cardURL"), ("Source", "user.sourceURL"),
+                                                      ("PR", "user.prURL"), ("Files", "user.filesURL"),
+                                                      ("CI", "user.ciURL"), ("Browser", "user.browserURL")])
+        self.assertTrue(all(c[2] == 3 for c in calls[1:]))                # every page after the settle time
+        self.assertEqual(named, [("TAB-1", "test-card: fix", 3)])         # after the workgroup named the tab "Chat"
+        calls.clear()
         self.deps.show_page = show
         self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
-        self.assertEqual(shown, [])                                        # the helper's pages are the sent ones
+        self.assertEqual(calls, [])                                        # the helper's pages are the sent ones
         slept.clear()
         state["tries"] = -100                                              # never in a workgroup: give up, and say so
         hook.tab_setup(self.paths, "TAB-2", A, show=show, name=lambda iterm, n: named.append(n), sleep=slept.append)
         self.assertEqual((len(slept), len(named)), (hook.SETUP_TRIES, 1))
         self.assertIn(f"tab TAB-2 of {A} is not in a workgroup after {hook.SETUP_TRIES} s", self.paths.hook_log.read_text())
+
+    def test_tab_setup_takes_a_workgroup_without_a_card_member_as_ready(self):
+        import subprocess
+        self.store.save(make_card(sessions=[make_session(1, id=A, role="fix")]), None)
+        seen = []
+
+        def show(iterm, peer, variable, url):
+            seen.append(peer)
+            if peer == "Card":
+                raise subprocess.CalledProcessError(1, ["it2"], stderr="This workgroup has no member named “Card”.")
+        hook.tab_setup(self.paths, "TAB-1", A, show=show, name=lambda iterm, n: None, sleep=lambda s: None)
+        self.assertEqual(seen, ["Card", "Card", "Source", "PR", "Files", "CI", "Browser"])   # the probe, then the pages
+
+    def test_a_page_that_iterm_did_not_take_is_sent_again_at_the_next_prompt(self):
+        import subprocess
+        self.store.save(make_card(source="https://github.com/example-org/app/issues/1",
+                                  sessions=[make_session(1, id=A)]), None)
+        calls, broken = [], {"on": True}
+
+        def show(iterm, peer, variable, url):
+            calls.append(peer)
+            if broken["on"] and peer == "PR":
+                raise subprocess.TimeoutExpired(["it2"], 5)
+        self.deps.show_page = show
+        self.run_event(hook_event_name="SessionStart", session_id=A, cwd="/x", source="startup")
+        self.assertEqual(calls, ["Card", "Source", "PR"])                  # iTerm2 does not answer: no wait per member
+        self.assertIn("timed out", self.paths.hook_log.read_text())
+        calls.clear()
+        broken["on"] = False
+        self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
+        self.assertEqual(calls, ["PR", "Files", "CI", "Browser"])          # only what the tab did not get
+        calls.clear()
+        self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
+        self.assertEqual(calls, [])
 
     def test_a_member_the_workgroup_does_not_have_is_skipped_quietly(self):
         import subprocess
