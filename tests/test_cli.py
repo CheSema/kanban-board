@@ -11,6 +11,9 @@ from kanban.app import App
 from tests.helpers import temp_paths
 
 
+# A summary in the shape that a background run must use.
+RUN_SUMMARY = "What: Retries hide a lost connection.\nOpen: The fix has no test yet.\nNext: Write the test for the retry fix"
+
 class FakeLauncher:
     def __init__(self):
         self.started = []
@@ -105,11 +108,18 @@ class CliTest(unittest.TestCase):
         self.assertEqual((c.source, c.summary, c.summary_by, c.updated_by),
                          ("https://github.com/example-org/app/issues/1", "Line 1\nLine 2", "session", "session"))
         with mock.patch.dict(os.environ, {"KANBAN_REFRESH": "1", "KANBAN_REFRESH_START": "2000-01-01T00:00:00Z", "KANBAN_REFRESH_CARD": "t"}):
-            self.assertEqual(self.run_cli("summary", "t", "From the refresher")[0], 1)   # card changed by a session after start
+            self.assertEqual(self.run_cli("summary", "t", RUN_SUMMARY)[0], 1)   # card changed by a session after start
         with mock.patch.dict(os.environ, {"KANBAN_REFRESH": "1", "KANBAN_REFRESH_START": "2099-01-01T00:00:00Z",
                                           "KANBAN_REFRESH_CARD": "t"}):
-            self.assertEqual(self.run_cli("summary", "t", "From the refresher")[0], 0)
-        self.assertEqual((self.card("t").summary_by, self.card("t").updated_by), ("refresher", "refresher"))
+            code, _, err = self.run_cli("summary", "t", "The PR is open at head cb421527 and CI fails. Next: fix it")
+            self.assertEqual(code, 1)                                    # a run must keep the shape; it gets the reason
+            self.assertIn("own line", err)
+            self.assertEqual(self.card("t").summary, "Line 1\nLine 2")
+            self.assertEqual(self.run_cli("summary", "t", RUN_SUMMARY)[0], 0)
+        c = self.card("t")
+        self.assertEqual((c.summary_by, c.updated_by), ("refresher", "refresher"))
+        self.assertEqual(c.summary, "What: Retries hide a lost connection.\nOpen: The fix has no test yet.")
+        self.assertTrue(c.body.startswith("Write the test for the retry fix"))   # the Next line is the next step
         self.run_cli("source", "t", "-")
         self.assertIsNone(self.card("t").source)
 
@@ -124,7 +134,7 @@ class CliTest(unittest.TestCase):
             self.assertEqual(self.run_cli("set", "t", "--title", "x")[0], 1)
             self.assertEqual(self.run_cli("start", "t")[0], 1)
             self.assertEqual(self.run_cli("set", "t", "--body", "Next: CI", "--link", "https://github.com/a/b/pull/1")[0], 0)
-            self.assertEqual(self.run_cli("summary", "t", "ok")[0], 0)
+            self.assertEqual(self.run_cli("summary", "t", RUN_SUMMARY)[0], 0)
         with mock.patch.dict(os.environ, {"KANBAN_REFRESH": "1", "KANBAN_REFRESH_START": "2099-01-01T00:00:00Z"}):
             self.assertEqual(self.run_cli("summary", "t", "no card pin")[0], 1)   # a refresh run must name its card
         self.assertIsNone(self.card("other").summary)

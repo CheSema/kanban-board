@@ -139,6 +139,43 @@ def _with_next_step(body: str, step: str) -> str:
     return "\n".join([step, *lines[first + 1:]])
 
 
+RUN_SUMMARY_MAX = 450          # characters of a summary that a background run writes
+RUN_SUMMARY_LINES = (3, 5)
+# The lines a run's summary must have, by row of the card: (the first line, another line that must be there).
+RUN_SUMMARY_SHAPE = {"work": ("What:", "Open:"), "review": ("What:", "Size:")}
+_HASH = re.compile(r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b")
+
+
+def run_summary(text: str, row: str) -> str:
+    """The summary of a background run, checked: the fixed shape (see refresh_prompt.md), short, no commit
+    hash. ValueError says what to fix: the run reads it and writes the summary again. The two characters
+    backslash and n count as a line break (a run often writes them inside a quoted shell argument)."""
+    lines = [" ".join(line.split()) for line in (text or "").replace("\\n", "\n").split("\n")]
+    lines = [line for line in lines if line]
+    clean = "\n".join(lines)
+    low, high = RUN_SUMMARY_LINES
+    first, needed = RUN_SUMMARY_SHAPE[row]
+    labels = ", ".join(dict.fromkeys([first, "Done:" if row == "work" else "Decide:", needed, "Next:"]))
+    if len(clean) > RUN_SUMMARY_MAX:
+        raise ValueError(f"a summary is at most {RUN_SUMMARY_MAX} characters, got {len(clean)}: "
+                         f"cut {len(clean) - RUN_SUMMARY_MAX} characters")
+    if len(lines) < low:
+        raise ValueError(f"write every part on its own line ({labels}): the text has {len(lines)} line(s), "
+                         f"it needs {low} to {high}")
+    if len(lines) > high:
+        raise ValueError(f"a summary has at most {high} lines, got {len(lines)}")
+    if not lines[0].startswith(first):
+        raise ValueError(f"the first line starts with '{first}'")
+    if not any(line.startswith(needed) for line in lines):
+        raise ValueError(f"the line '{needed}' is missing")
+    if not any(_NEXT_LINE.match(line) for line in lines):
+        raise ValueError("the line 'Next: <one command for the user>' is missing")
+    found = _HASH.search(clean)
+    if found:
+        raise ValueError(f"leave out the commit hash {found.group(0)}")
+    return clean
+
+
 def set_summary(card: Card, text: str, by: str, at: str) -> Card:
     """Set the summary. A line "Next: ..." in it is the card's next step: it moves to the first line
     of the body, so the next step has one place and the card shows it once."""

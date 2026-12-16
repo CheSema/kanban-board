@@ -43,7 +43,8 @@ class RefreshRunTest(unittest.TestCase):
         from unittest import mock
         with mock.patch.dict(os.environ, {k: kw["env"][k] for k in ("KANBAN_REFRESH", "KANBAN_REFRESH_START",
                                                                      "KANBAN_REFRESH_CARD")}):
-            App(self.paths, clock=lambda: NOW).act("summary", {"card": "t", "text": "Где мы: всё хорошо"})
+            App(self.paths, clock=lambda: NOW).act("summary", {"card": "t", "text": (
+                "What: The retries hide a lost connection.\nOpen: The fix has no test yet.\nNext: Write the test")})
 
     def test_command_is_locked_down(self):
         argv = refresh_run.build_command("t", "/x/claude", Path("/m.json"), card_file="/cards/t.md", memory="note.md")
@@ -145,8 +146,10 @@ class RefreshRunTest(unittest.TestCase):
                                 clock=lambda: NOW, find_claude=lambda: "/x/claude")
         prompt = self.calls[0][2]
         for text in ("board fit r ", "board read r <pr-url> files", "`someone`", "comp-mergetree, comp-replication",
-                     "comp-memory", "`must`", "`best`", "`ok`", "`no`"):
+                     "comp-memory", "`must`", "`best`", "`ok`", "`no`",
+                     "`What: ", "`Size: ", "`Decide: ", "`Next: "):          # a review card has its own summary shape
             self.assertIn(text, prompt)
+        self.assertNotIn("`Open: ", prompt)
         self.assertNotIn("board fit", refresh_run.build_prompt("t", "/cards/t.md"))   # work cards: no fit
 
     def test_review_card_needs_the_interests_file(self):
@@ -168,9 +171,11 @@ class RefreshRunTest(unittest.TestCase):
 
     def test_prompt_asks_for_a_short_summary_with_a_next_line(self):
         prompt = refresh_run.build_prompt("t", "/cards/t.md")
-        for text in ("End the summary with one line `Next:", "never by URL", "no commit hashes",
+        for text in ("`What: ", "`Done: ", "`Open: ", "`Next: ", "at most 450 characters", "each on its own line",
+                     "never by URL", "commit hashes", "notes about this run", "The board checks the text",
                      "do not rewrite the body"):
             self.assertIn(text, prompt)
+        self.assertNotIn("`Size: ", prompt)                                  # the shape of a review card only
 
     def test_prompt_states_the_tool_rules(self):
         prompt = refresh_run.build_prompt("t", "/cards/t.md")

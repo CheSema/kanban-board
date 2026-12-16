@@ -133,5 +133,29 @@ class ActionsTest(unittest.TestCase):
             actions.mutate(store, "test-card", lambda c: actions.move(c, "pr"), NOW, expected_mtime_ns=first)
 
 
+    def test_a_summary_of_a_background_run_has_the_fixed_shape(self):
+        good = ("What: Merges read one file through many buffers.\nDone: #101 merged 2026-11-04.\n"
+                "Open: PR 1 for #102 has no PR yet.\nNext: Open PR 1 for #102")
+        self.assertEqual(actions.run_summary(good, "work"), good)
+        self.assertEqual(actions.run_summary(good.replace("\n", "\\n"), "work"), good)   # the two characters \ and n
+        self.assertEqual(actions.run_summary(good.replace("Done: #101 merged 2026-11-04.\n", ""), "work").count("\n"), 2)
+        self.assertTrue(actions.run_summary(good + "\nNot read: the Slack thread.", "work"))
+        for bad, why in [
+            (good.replace("many buffers", "many buffers " + "x" * 450), "at most 450 characters, got"),
+            (good.replace("\n", " "), "own line"),
+            (good.replace("Next: Open PR 1 for #102", "Then open PR 1 for #102"), "Next:"),
+            (good.replace("What:", "State:"), "What:"),
+            (good.replace("Open:", "Left:"), "Open:"),
+            (good.replace("#101 merged", "#101 at head cb421527 merged"), "commit hash cb421527"),
+            (good + "\nNote: x\nNote: y", "at most 5 lines"),
+        ]:
+            with self.assertRaisesRegex(ValueError, why):
+                actions.run_summary(bad, "work")
+        review = ("What: The PR counts the bytes that already move off a disk.\nSize: 4 files, about 120 lines, "
+                  "one new test; low risk.\nDecide: Is the process-wide counter safe on shutdown?\nNext: Decide whether to review #103")
+        self.assertEqual(actions.run_summary(review, "review"), review)
+        with self.assertRaisesRegex(ValueError, "Size:"):
+            actions.run_summary(good, "review")
+
 if __name__ == "__main__":
     unittest.main()

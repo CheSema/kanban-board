@@ -88,3 +88,14 @@ State in `cache/refresh.json`: per card — last refresh time and result, the wa
 ## Review fit (added 2026-12-14)
 
 The refresh run of a review card also reads the list of files the PR changes (`board read <card> <pr> files`, not the full diff) and records how well the review fits the user with `board fit <card> must|best|ok|no "<why>"`: `must` = a review is requested from the user by name, the PR is assigned to the user, or someone in the PR asks the user; `best` = the core of the user's expert areas; `ok` = in the areas, but others can review it as well; `no` = not for the user. The areas and the GitHub login come from the local `review-interests.json` (see the review search); a missing or bad file fails the run of a review card. The fit does not change the card's priority. The board shows it as a badge; the review `new` column sorts by fit, then priority.
+
+## The shape of a summary (2026-12-16)
+
+The user: "the summaries result is not good enough". Measured on the 135 summaries of the background runs: 100 were longer than 500 characters, 77 were one paragraph, 57 kept the `Next:` line inside the paragraph (so the board did not take it as the next step), 101 repeated CI or review detail that the board shows by itself, 48 had a commit hash, 24 had notes about the run. The prompt forbade most of this; nothing checked it.
+
+- A background run writes a fixed shape, one part a line. Work cards: `What:` (the task in one sentence), `Done:` (finished steps with dates; left out when nothing is done), `Open:` (what is left and on whom it waits), `Next:` (one command). Review cards: `What:`, `Size:` (files, lines, areas, risk), `Decide:` (what a reviewer must look at; who reviews already), `Next:`. One more line `Not read: ...` is allowed when a source that could not be read changes the picture. The prompt shows one good and one bad example of each shape, with made-up numbers.
+- The board checks the summary of a background run (`actions.run_summary`) and refuses it with the reason: more than 450 characters, fewer than 3 or more than 5 lines, the first line not `What:`, no `Open:` line (work) or `Size:` line (review), no `Next:` line on its own line, or a commit hash. The run reads the reason and writes the summary again, up to three times. The two characters backslash and n count as a line break. A summary that a session or the user writes is not checked this way (limit 2000 characters).
+- Notes about the run (what it read, what failed to load) go into the run's final reply, which the Activity log shows, not into the summary.
+- The page sets the labels of these lines apart (small, muted).
+- First real runs with the new prompt (2026-12-16): three cards, 3 lines each, 348 and 357 characters for the first two, cost 0.06 and 0.08 USD, the next step taken from the `Next:` line.
+

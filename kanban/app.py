@@ -365,7 +365,10 @@ class App:
             return self._mutate(p, lambda c: actions.add_link(c, url))
         if action == "summary":
             by = self._writer()[0]
-            return self._mutate(p, lambda c: actions.set_summary(c, p["text"], by, actions.iso_now(now)))
+            # A background run keeps the fixed shape; a session may write as it likes.
+            return self._mutate(p, lambda c: actions.set_summary(
+                c, actions.run_summary(p["text"], row_of(c.kind)) if by == "refresher" else p["text"], by,
+                actions.iso_now(now)))
         if action == "fit":
             level = None if p["level"] == "clear" else p["level"]
             return self._mutate(p, lambda c: actions.set_fit(c, level, p.get("why") or ""))

@@ -42,11 +42,35 @@ def allowed_tools(card_id: str, memory: Optional[str] = None, card_file: Optiona
     )
 
 
+# The lines of a summary (the board checks them: actions.run_summary). The examples use made-up numbers.
+WORK_SHAPE = """  `What: <the task in one sentence: the problem or the goal. It stays the same from run to run.>`
+  `Done: <the finished steps, newest first, with their dates; at most three. Leave the line out when nothing is done.>`
+  `Open: <what is left, in order, and on whom or what it waits; at most three items. When only CI or the review is left: "Open: only CI and the review.">`
+  `Next: <one command for the user's next action>`
+  Good:
+  What: A merge of a compact part reads one file through a buffer per column and overloads the object storage.
+  Done: #101 (one buffer per merge) merged 2026-11-03; #102 (prefetch limits) merged 2026-11-04.
+  Open: The retry budget change is written but has no PR; the reply to the customer waits for the figures.
+  Next: Open the PR for the retry budget change
+  Bad (one paragraph, CI and review detail, a hash, notes about the run):
+  PR #102 is open at head f0d649d4. The AI review approved. CI: the tidy build failed, I could not read the log (timed out twice). Slack not used. Next: fix it"""
+
+REVIEW_SHAPE = """  `What: <what the PR changes and why, in one sentence>`
+  `Size: <files and changed lines in round numbers, the areas, tests or not; the risk in a few words>`
+  `Decide: <what a reviewer must look at or decide; who reviews it already>`
+  `Next: <one command for the user's next action>`
+  Good:
+  What: The PR counts the bytes that already move off a disk, so background moves stop at the configured share.
+  Size: 4 files, about 120 lines, in the parts mover; one new integration test; low risk.
+  Decide: Is the process-wide counter correct when a move fails half-way? No human reviewer yet.
+  Next: Decide whether to review #103
+  Bad (one paragraph, CI detail, notes about the run):
+  PR #103 by someone fixes moves. 4 files. The CI AI review approved it and the checks I could see passed. Review not requested from you."""
+
 REVIEW_SECTION = """## This is a review card: how well the review fits the user
 
 The card is about a PR the user may review; the PR is the card's `source` or one of its links.
 - Also read the list of files the PR changes: `board read {card_id} <pr-url> files`. Do not read the full diff.
-- The summary of a review card says what the PR changes and why, how big it is (files, areas), who reviews it already, and its state.
 - Then judge how well the review fits the user and record it: `board fit {card_id} <level> "<why, one line>"`.
   The user's GitHub login is `{login}`. The user's expert areas (component labels): {expert}. Areas the user knows, but less: {interested}.
   - `must`: the user has to review it: the PR requests a review from `{login}` by name (not only from a team), the PR is assigned to `{login}`, or someone in the PR asks `{login}` to review it.
@@ -60,7 +84,8 @@ The card is about a PR the user may review; the PR is the card's `source` or one
 
 def build_prompt(card_id: str, card_file: str, review: Optional[Interests] = None) -> str:
     text = PROMPT_FILE.read_text(encoding="utf-8").format(card_id=card_id, card_file=card_file,
-                                                          memory_dir=config.get().memory_dir or "(no memory folder is configured)")
+                                                          memory_dir=config.get().memory_dir or "(no memory folder is configured)",
+                                                          summary_shape=REVIEW_SHAPE if review is not None else WORK_SHAPE)
     if review is None:
         return text
     # The login and the labels are checked by Interests.load (a login, comp-* labels): safe in the prompt.

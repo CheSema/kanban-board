@@ -339,6 +339,20 @@ function compactRefs(text, card) {
   return parts;
 }
 
+// The labelled lines of a summary (the shape of the background runs): the label is set apart for the eye.
+const SUMMARY_LABEL = /^(What|Done|Open|Size|Decide|Not read):\s*/;
+
+function summaryNodes(text, card) {
+  const out = [];
+  text.split("\n").forEach((line, i) => {
+    if (i) out.push("\n");
+    const m = line.match(SUMMARY_LABEL);
+    if (m) out.push(h("span", { class: "sum-label" }, m[1]), " ");
+    out.push(...[compactRefs(m ? line.slice(m[0].length) : line, card)].flat(Infinity));
+  });
+  return out;
+}
+
 // Cards whose summary the user opened in full on the board: a redraw keeps it open.
 const openSummaries = new Set();
 
@@ -347,7 +361,7 @@ function summaryBlock(card, full) {
   if (!text) return null;
   const clamp = !full && !openSummaries.has(card.id);
   const body = h("div", { class: "summary" + (card.summary_stale ? " stale" : "") + (clamp ? " clamp" : ""),
-                          title: `summary ${ago(card.summary_updated)} ago by ${card.summary_by}` }, compactRefs(text, card));
+                          title: `summary ${ago(card.summary_updated)} ago by ${card.summary_by}` }, summaryNodes(text, card));
   if (full) return body;
   // The board card shows 4 lines; "more" opens the rest (hidden by fitSummaries when nothing is cut).
   const more = h("button", { type: "button", class: "more", onclick: e => {
