@@ -12,25 +12,28 @@
 <header>
   <h1><img src="/static/icon.svg" alt="" width="20" height="20">Board</h1>
   <div id="filters">
-    <select id="f-kind" multiple size="1" title="Kind (Cmd-click for several)"></select>
-    <select id="f-priority" multiple size="1" title="Priority (Cmd-click for several)">
+    <select id="f-kind" multiple size="1" data-help="Show only the cards of these kinds. Cmd-click selects several."></select>
+    <select id="f-priority" multiple size="1" data-help="Show only the cards of these priorities. Cmd-click selects several.">
       <option value="P0">P0</option><option value="P1">P1</option><option value="P2">P2</option>
       <option value="P3">P3</option><option value="P4">P4</option>
     </select>
     <input type="search" id="f-text" placeholder="Filter text">
-    <button id="f-clear" type="button">Clear</button>
-    <button id="new-card" type="button">New card</button>
-    <button id="check-new" type="button" title="Look for tasks assigned to you on GitHub, Slack and Linear">Check for new tasks</button>
-    <button id="read-prs" type="button" title="Re-read every open PR and issue from GitHub now">Read PRs</button>
+    <button id="f-clear" type="button" data-help="Remove the kind, priority and text filters.">Clear filters</button>
+    <span class="divider"></span>
+    <button id="new-card" type="button" class="primary" data-help="Make a card. Paste the link of an issue, a PR or a Slack thread, or type a title.">+ New card</button>
+    <span class="divider"></span>
+    <button id="check-new" type="button" data-help="Look now for tasks assigned to you on GitHub, Slack and Linear, and for reviews to suggest. New cards come to “New” in about a minute. It also runs by itself every day.">Find new tasks</button>
+    <button id="read-prs" type="button" data-help="Read the CI status, reviews and merge queue of every open PR and issue from GitHub now. Takes about 15 seconds. Summaries are not rewritten. It also runs by itself every 10 minutes.">Read PR states</button>
   </div>
   <span id="refresher"></span>
-  <button id="report-open" type="button" title="What you worked on this week, as Markdown">Report</button>
-  <button id="activity-open" type="button" title="The last refresh and intake runs">Activity</button>
+  <button id="report-open" type="button" data-help="What you worked on this week, as Markdown.">Week report</button>
+  <button id="activity-open" type="button" data-help="The last summary and intake runs, with their results and cost. Pause the summaries, clear the queue or refresh all cards there.">Activity log</button>
 </header>
 <div id="toast" hidden></div>
+<div id="help" hidden></div>
 <ul id="errors" hidden></ul>
-<section id="my-move-panel" title="Cards whose next action is yours, by priority">
-  <h2>My move <span id="my-move-count"></span></h2>
+<section id="my-move-panel">
+  <h2 data-help="The cards whose next action is yours, the most important first. Each line says what to do.">My move <span id="my-move-count"></span></h2>
   <ol id="my-move"></ol>
 </section>
 <main id="board"></main>

@@ -53,6 +53,42 @@ function toast(text) {
   toast.timer = setTimeout(() => { t.hidden = true; }, 5000);
 }
 
+// ---------- help boxes: an element with data-help shows its text under it, sooner than a browser tooltip ----------
+
+const HELP_DELAY_MS = 300;
+
+function helpTarget(e) {
+  return e.target instanceof Element ? e.target.closest("[data-help]") : null;
+}
+
+function hideHelp() {
+  clearTimeout(hideHelp.timer);
+  const box = document.getElementById("help");
+  if (box) box.hidden = true;
+  hideHelp.shown = null;
+}
+
+function showHelp(el) {
+  const box = document.getElementById("help");
+  if (!box || !el.isConnected || !el.dataset.help) return;
+  box.textContent = el.dataset.help;
+  box.hidden = false;
+  const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - b.width - 8));
+  const below = r.bottom + 6 + b.height <= window.innerHeight;
+  box.style.left = `${left}px`;
+  box.style.top = `${below ? r.bottom + 6 : Math.max(8, r.top - b.height - 6)}px`;
+  hideHelp.shown = el;
+}
+
+document.addEventListener("mouseover", e => {
+  const el = helpTarget(e);
+  if (el === hideHelp.shown) return;
+  hideHelp();
+  if (el) hideHelp.timer = setTimeout(() => showHelp(el), HELP_DELAY_MS);
+});
+for (const name of ["mousedown", "keydown", "scroll"]) document.addEventListener(name, hideHelp, true);
+
 function findCard(id) {
   for (const row of board.rows) for (const col of row.columns) for (const c of col.cards) if (c.id === id) return c;
   return null;
@@ -439,6 +475,7 @@ function columnEl(row, col) {
   const key = `${row}/${col.stage}`;
   const collapsed = col.collapsed && !expanded.has(key);
   const empty = col.cards.length === 0;
+  const total = Number(String(col.count).split("/").pop()) || col.cards.length;   // all cards of the column, also the filtered-out ones
   const el = h("div", { class: `column${side ? " side" : ""}${collapsed ? " collapsed" : ""}${empty ? " empty" : ""}`,
                         "data-stage": col.stage, "data-row": row },
     h("div", { class: "col-head", onclick: side ? () => {
@@ -448,14 +485,22 @@ function columnEl(row, col) {
       } : null },
       h("span", {}, col.stage),
       h("span", { class: "col-tools" },
-        collapsed ? null : h("label", { class: "sumtoggle", title: "Show the summaries of the cards in this column",
+        collapsed || empty ? null : h("button", { type: "button", class: "col-refresh",
+            "data-help": `Write new summaries for the ${total} card${total === 1 ? "" : "s"} of this column now.`,
+            onclick: async e => {
+              e.stopPropagation();
+              if (!confirm(`Refresh the summaries of the ${total} card${total === 1 ? "" : "s"} in “${col.stage}”?`)) return;
+              const r = await act("refresh", { row, stage: col.stage });
+              if (r) toast(`Refresh requested for ${r.count} card${r.count === 1 ? "" : "s"}; the runs start within 15 seconds`);
+            } }, "↻"),
+        collapsed ? null : h("label", { class: "sumtoggle", "data-help": "Show the summaries of the cards in this column.",
                                         onclick: e => e.stopPropagation() },
           h("input", { type: "checkbox", checked: !noSummary.has(key), onchange: e => {
             if (e.target.checked) noSummary.delete(key); else noSummary.add(key);
             localStorage.setItem("board.noSummary", JSON.stringify([...noSummary]));
             render();
           } }), "summary"),
-        h("span", { title: col.count.includes("/") ? "matching cards / all cards in the column" : null }, col.count))),
+        h("span", { "data-help": col.count.includes("/") ? "Cards that match the filters / all cards in the column." : null }, col.count))),
     h("div", { class: "cards" }, col.cards.map(c => cardEl(c, !noSummary.has(key)))));
   el.addEventListener("dragover", e => { e.preventDefault(); el.classList.add("drop"); });
   el.addEventListener("dragleave", () => el.classList.remove("drop"));
@@ -470,20 +515,28 @@ function columnEl(row, col) {
   return el;
 }
 
+const SUMMARIES_HELP = "Background runs write the card summaries. “Waiting”: cards in the queue. “Today”: scheduled runs used of the daily limit. “Next”: the next scheduled pass. Pause them in the Activity log.";
+
+function summariesText(r) {
+  const next = r.next_pass ? new Date(r.next_pass).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "?";
+  const running = Array.isArray(r.running) ? r.running : (r.running ? [r.running] : []);
+  const state = running.length ? "running " + running.join(", ") : (r.paused ? "paused" : "idle");
+  return `Summaries: ${state}${r.paused && running.length ? " (paused)" : ""} · ${r.queue} waiting · ${r.runs_today} of ${r.limit} today · next ${next}`;
+}
+
 function renderRefresher() {
   const r = board.refresher;
   const el = document.getElementById("refresher");
   if (!r) { el.textContent = ""; return; }
-  const next = r.next_pass ? new Date(r.next_pass).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "?";
-  const running = Array.isArray(r.running) ? r.running : (r.running ? [r.running] : []);
-  let text = `refresher: ${running.length ? "running " + running.join(", ") : "idle"} · queue ${r.queue} · today ${r.runs_today}/${r.limit} · next pass ${next}`;
+  let text = summariesText(r);
   const i = board.intake;
   if (i && i.time) {
-    const when = new Date(i.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    text += ` · intake ${when}: ${i.created} new${i.errors.length ? " · " + i.errors.length + " errors" : ""}`;
+    const when = new Date(i.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    text += ` · task search ${when}: ${i.created} new${i.errors.length ? " · " + i.errors.length + " errors" : ""}`;
   }
   el.textContent = text;
-  el.title = i && i.errors.length ? i.errors.join("\n") : "";
+  el.classList.toggle("paused", !!r.paused);
+  el.dataset.help = SUMMARIES_HELP + (i && i.errors.length ? "\nErrors of the last task search:\n" + i.errors.join("\n") : "");
 }
 
 function renderMyMove() {
@@ -611,9 +664,29 @@ async function showActivity() {
   try {
     entries = (await (await fetch("/api/activity")).json()).activity;
   } catch (e) { toast(`Activity: ${e}`); return; }
-  const key = JSON.stringify(entries);
+  const r = (board && board.refresher) || {};
+  const key = JSON.stringify([entries, r.paused, r.queue, r.running, r.runs_today]);
   if (d.open && key === activityShown) return;
   activityShown = key;
+  const costs = entries.filter(e => e.what === "refresh" && Number(e.cost) > 0).map(e => Number(e.cost));
+  const each = costs.length ? ` A run costs about $${(costs.reduce((a, b) => a + b, 0) / costs.length).toFixed(2)}.` : "";
+  const control = (what, said) => act("summaries", { do: what }).then(ok => { if (ok) toast(said); });
+  const controls = h("div", { class: "actions summary-controls" },
+    r.paused
+      ? h("button", { type: "button", "data-help": "Start the summary runs again. A scheduled pass that was missed runs now.",
+                      onclick: () => control("resume", "The summaries start again within 15 seconds") }, "Resume summaries")
+      : h("button", { type: "button", "data-help": "Stop the scheduled passes, the 30-minute pass of the PR cards and the queue. Runs under way finish. Reading PR states goes on.",
+                      onclick: () => control("pause", "The summaries pause within 15 seconds; runs under way finish") }, "Pause summaries"),
+    h("button", { type: "button", "data-help": "Drop the cards that wait for a summary run. The next scheduled pass fills the queue again.",
+                  onclick: () => { if (confirm(`Drop the ${r.queue || 0} waiting summary runs?`)) control("clear", "The queue is cleared within 15 seconds"); } },
+      "Clear queue"),
+    h("button", { type: "button", "data-help": "Write a new summary for every card where something changed since its last summary. These runs do not count against the daily limit.",
+                  onclick: () => {
+                    const n = board.rows.reduce((sum, row) => sum + row.columns.reduce((s2, c) => s2 + (Number(String(c.count).split("/").pop()) || 0), 0), 0);
+                    if (confirm(`Refresh the summaries of all ${n} cards?\nCards where nothing changed since their summary are skipped.${each}`))
+                      act("refresh", { all: true }).then(ok => { if (ok) toast("Refresh of all cards requested; the runs start within 15 seconds"); });
+                  } }, "Refresh all cards"),
+    h("span", { class: "summary-state" }, r.limit ? summariesText(r) : ""));
   const what = e => {
     if (!e.card) return e.what;
     const onBoard = findCard(e.card);
@@ -632,8 +705,9 @@ async function showActivity() {
     h("td", { class: "nowrap" }, `$${Number(e.cost || 0).toFixed(2)}`),
     h("td", {}, e.reason ? h("small", {}, `${e.reason}: `) : null, linkified(e.detail || ""))));
   d.replaceChildren(
-    h("h2", {}, "Activity"),
-    h("p", {}, h("small", {}, "The last 20 refresh and intake runs, newest first.")),
+    h("h2", {}, "Activity log"),
+    controls,
+    h("p", {}, h("small", {}, "The last 20 summary and intake runs, newest first.")),
     entries.length
       ? h("table", {}, h("thead", {}, h("tr", {}, ["When", "What", "Result", "Cost", "Detail"].map(t => h("th", {}, t)))),
           h("tbody", {}, rows))

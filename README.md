@@ -29,6 +29,7 @@ These files live in the board's home folder (`~/.orch/brain/board/`); the board 
 - Cards: one file per task in `~/.orch/brain/board/cards/<card-id>.md` (TOML header between `+++` lines, then Markdown).
 - Web board: http://127.0.0.1:4747 (launchd agent `com.orch.kanban`, log `~/.orch/brain/board/server.log`).
 - Card page: http://127.0.0.1:4747/card/<id>, opened by a click on a card. It shows the move (or what the card waits for) with the next step, the summary, the PRs and issues with their state, the body as Markdown, the fields, the sessions and the card's recent runs; each section saves on its own.
+- Summaries: background runs write them. The Activity log on the web board pauses and resumes them, clears the queue and refreshes all cards; a column header refreshes the cards of its column; a card page refreshes one card.
 - Terminal board: `board tui` in an iTerm2 pane.
 - Command line: `board --help` (`list`, `show`, `new`, `move`, `resume`, `wait`, `unwait`, `link`, `unlink`, `role`, `retire`, `restore`, `set`, `open`, `start`, `archive`).
 - In a Claude session: `/task <card-id>` links the session to the card. After `/clear` the new session keeps the links.
