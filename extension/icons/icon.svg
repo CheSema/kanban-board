@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- A board with three columns of cards; the amber card is the one that waits for you. -->
+  <rect width="128" height="128" rx="24" fill="#2f4d7e"/>
+  <g fill="#ffffff">
+    <rect x="20" y="26" width="24" height="20" rx="4"/>
+    <rect x="20" y="54" width="24" height="20" rx="4"/>
+    <rect x="20" y="82" width="24" height="20" rx="4"/>
+    <rect x="52" y="26" width="24" height="20" rx="4"/>
+    <rect x="84" y="54" width="24" height="20" rx="4"/>
+  </g>
+  <rect x="52" y="54" width="24" height="20" rx="4" fill="#ffb648"/>
+  <rect x="84" y="26" width="24" height="20" rx="4" fill="#ffffff" opacity="0.55"/>
+</svg>
