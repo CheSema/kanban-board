@@ -374,7 +374,7 @@ class HookTest(unittest.TestCase):
                        sleep=slept.append)
         # The probe is a variable no member shows: it must not use up the page of a member.
         self.assertEqual(calls[0], ("Card", hook.PROBE_VARIABLE, 2))
-        self.assertEqual(slept, [1, 1, hook.SETTLE_SECONDS])              # in the workgroup, then time for its members
+        self.assertEqual(slept, [hook.POLL_SECONDS] * 2 + [hook.SETTLE_SECONDS])   # in the workgroup, then time for its members
         self.assertEqual([c[:2] for c in calls[1:]], [("Card", "user.cardURL"), ("Source", "user.sourceURL"),
                                                       ("PR", "user.prURL"), ("Files", "user.filesURL"),
                                                       ("CI", "user.ciURL"), ("Browser", "user.browserURL")])
@@ -388,7 +388,8 @@ class HookTest(unittest.TestCase):
         state["tries"] = -100                                              # never in a workgroup: give up, and say so
         hook.tab_setup(self.paths, "TAB-2", A, show=show, name=lambda iterm, n: named.append(n), sleep=slept.append)
         self.assertEqual((len(slept), len(named)), (hook.SETUP_TRIES, 1))
-        self.assertIn(f"tab TAB-2 of {A} is not in a workgroup after {hook.SETUP_TRIES} s", self.paths.hook_log.read_text())
+        self.assertEqual(hook.POLL_SECONDS, 0.25)                         # four questions a second
+        self.assertIn(f"tab TAB-2 of {A} is not in a workgroup after {hook.SETUP_TRIES} tries", self.paths.hook_log.read_text())
 
     def test_tab_setup_takes_a_workgroup_without_a_card_member_as_ready(self):
         import subprocess

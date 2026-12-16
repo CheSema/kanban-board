@@ -16,13 +16,12 @@ BOARD_URL = "http://127.0.0.1:4747"   # where the board server listens
 # (member name, session variable, key of card_pages). "Browser" is the member from before 2026-12-15.
 MEMBERS = (("Card", "user.cardURL", "card"), ("Source", "user.sourceURL", "source"), ("PR", "user.prURL", "pr"),
            ("Files", "user.filesURL", "files"), ("CI", "user.ciURL", "ci"), ("Browser", "user.browserURL", "browser"))
-# What a member says when the card has nothing for it (the board's page /card/<id>/none/<key>): (headline, hint).
-_ADD_PR = "Add the PR to the links of the card. This tab shows it from your next prompt."
-NOTHING = {"source": ("This card has no source.", "Set the issue, incident or Slack thread on the card page, or run: "
-                                                    "board source {id} <url>"),
-           "pr": ("This card has no PR yet.", _ADD_PR),
-           "files": ("No changes to show: this card has no PR yet.", _ADD_PR),
-           "ci": ("No CI report to show: this card has no PR yet.", _ADD_PR)}
+# What a member says when the card has nothing for it (the board's page /card/<id>/none/<key>):
+# (headline, what the link field is for). The page goes to the real page by itself when the card gets it.
+NOTHING = {"source": ("This card has no source.", "the issue, incident or Slack thread"),
+           "pr": ("This card has no PR yet.", "the PR"),
+           "files": ("No changes to show: this card has no PR yet.", "the PR"),
+           "ci": ("No CI report to show: this card has no PR yet.", "the PR")}
 
 
 def _ci_page(pr: str, reports: dict) -> str:

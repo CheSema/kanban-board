@@ -24,7 +24,8 @@ from kanban.view import Filters
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 STATIC = {"app.js": "text/javascript; charset=utf-8", "card.js": "text/javascript; charset=utf-8",
-          "style.css": "text/css; charset=utf-8", "icon.svg": "image/svg+xml"}
+          "style.css": "text/css; charset=utf-8", "icon.svg": "image/svg+xml",
+          "nothing.js": "text/javascript; charset=utf-8"}
 MAX_BODY = 1 << 20
 PR_REFRESH_SECONDS = 60
 PARALLEL_RUNS = 3   # refresh runs at the same time (user, 2026-12-15: the queue must not run one by one)
@@ -42,16 +43,22 @@ def _filters(query: str) -> Filters:
                    my_move=q.get("my_move", ["0"])[0] == "1", text=q.get("q", [""])[0])
 
 
-def _nothing_page(card_id: str, what: str) -> str:
-    """The page of an iTerm2 workgroup member when the card has nothing for it. The card id is checked
-    by the caller (CARD_ID_RE), so it is safe inside HTML."""
-    headline, hint = NOTHING[what]
+def _nothing_page(card_id: str, what: str, token: str) -> str:
+    """The page of an iTerm2 workgroup member when the card has nothing for it. Its script follows the
+    card (it goes to the real page when the card gets it) and saves a link the user pastes. The card id
+    is checked by the caller (CARD_ID_RE), so it is safe inside HTML."""
+    headline, link_of = NOTHING[what]
     return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            f'<meta name="board-token" content="{token}">\n'
             f'<title>{card_id}: nothing to show</title>\n'
             '<link rel="icon" type="image/svg+xml" href="/static/icon.svg">\n'
             '<link rel="stylesheet" href="/static/style.css">\n</head>\n<body class="nothing-page">\n<main>\n'
-            f'<h1>{headline}</h1>\n<p>{hint.format(id=card_id).replace("<", "&lt;").replace(">", "&gt;")}</p>\n'
-            f'<p><a href="/card/{card_id}">Open the card {card_id}</a></p>\n</main>\n</body>\n</html>\n')
+            f'<h1>{headline}</h1>\n'
+            f'<p>Paste the link of {link_of} here, or add it to the card. This tab goes there by itself.</p>\n'
+            '<form id="form"><input id="link" type="url" required placeholder="https://…"> '
+            '<button type="submit">Save on the card</button></form>\n<p id="note"></p>\n'
+            f'<p><a href="/card/{card_id}">Open the card {card_id}</a></p>\n</main>\n'
+            '<script src="/static/nothing.js"></script>\n</body>\n</html>\n')
 
 
 def make_server(app, host: str = "127.0.0.1", port: int = 4747, web_dir: Path = WEB_DIR) -> ThreadingHTTPServer:
@@ -98,7 +105,7 @@ def make_server(app, host: str = "127.0.0.1", port: int = 4747, web_dir: Path = 
                 parts = url.path.split("/")   # /card/<id>/none/<what>: a workgroup member with nothing to show
                 if (len(parts) == 5 and parts[1] == "card" and parts[3] == "none" and parts[4] in NOTHING
                         and CARD_ID_RE.match(parts[2])):
-                    return self._send(200, _nothing_page(parts[2], parts[4]).encode("utf-8"), "text/html; charset=utf-8",
+                    return self._send(200, _nothing_page(parts[2], parts[4], token).encode("utf-8"), "text/html; charset=utf-8",
                                       {"Content-Security-Policy": CSP})
                 if page:
                     html = (web_dir / page).read_text(encoding="utf-8").replace("{{TOKEN}}", token)
@@ -112,6 +119,11 @@ def make_server(app, host: str = "127.0.0.1", port: int = 4747, web_dir: Path = 
                     return self._json(200, {"activity": activity.recent(app.paths)})
                 if url.path == "/api/card-for":
                     return self._json(200, app.card_for(parse_qs(url.query).get("url", [""])[0]))
+                if url.path == "/api/card-pages":
+                    try:
+                        return self._json(200, {"pages": app.pages(parse_qs(url.query).get("card", [""])[0])})
+                    except KeyError:
+                        return self._json(404, {"error": "no such card"})
                 if url.path == "/api/report":
                     q = parse_qs(url.query)
                     try:

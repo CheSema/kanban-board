@@ -152,7 +152,8 @@ def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, c
         deps.later(iterm_session, session_id)
 
 
-SETUP_TRIES = 30     # one a second
+POLL_SECONDS = 0.25  # between two questions "is the tab in its workgroup?"
+SETUP_TRIES = 100    # about 30 seconds with the time of the questions
 SETTLE_SECONDS = 4   # from "the tab is in its workgroup" to "its members are ready"
 PROBE_VARIABLE = "user.boardProbe"   # a variable no member shows
 
@@ -179,11 +180,11 @@ def tab_setup(paths: Paths, iterm_session: str, session_id: str, show: Callable 
             return
         if _in_workgroup(show, iterm_session):
             break
-        sleep(1)
+        sleep(POLL_SECONDS)
     else:
         # Remembered, so that the prompts of this session do not try again one by one.
         SentPages(paths).set(session_id, iterm_session, {}, workgroup=False)
-        log(paths, f"tab {iterm_session} of {session_id} is not in a workgroup after {SETUP_TRIES} s: its members have no pages")
+        log(paths, f"tab {iterm_session} of {session_id} is not in a workgroup after {SETUP_TRIES} tries: its members have no pages")
         return
     # iTerm2 makes the members one after another, and it has no sign for "all are ready".
     sleep(SETTLE_SECONDS)

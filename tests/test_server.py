@@ -334,13 +334,37 @@ class ServerTest(unittest.TestCase):
         import urllib.error
         status, html = self.get("/card/test-card/none/pr")
         self.assertEqual(status, 200)
-        for text in ("This card has no PR yet.", '<a href="/card/test-card">', "test-card"):
+        for text in ("This card has no PR yet.", '<a href="/card/test-card">', "test-card",
+                     f'<meta name="board-token" content="{self.token}">',   # the page saves the link you paste
+                     '<script src="/static/nothing.js"></script>', '<input id="link"'):
             self.assertIn(text, html)
         self.assertIn("has no source", self.get("/card/test-card/none/source")[1])
         for path in ("/card/test-card/none/other", "/card/test-card/none/", "/card/x%3Cb%3E/none/pr"):
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 self.get(path)
             self.assertEqual(ctx.exception.code, 404)
+
+    def test_the_nothing_page_script_is_served(self):
+        from kanban.server import WEB_DIR
+        script = (WEB_DIR / "nothing.js").read_bytes()
+        (self.paths.board_home / "web" / "nothing.js").write_bytes(script)
+        self.assertEqual(self.get("/static/nothing.js"), (200, script.decode()))
+
+    def test_card_pages_follow_a_link_added_to_the_card(self):
+        import urllib.error
+        import urllib.parse
+        pages = lambda: json.loads(self.get("/api/card-pages?card=test-card")[1])["pages"]
+        card = self.base.replace(str(self.port), "4747") + "/card/test-card"
+        self.assertEqual((pages()["pr"], pages()["source"]), (card + "/none/pr", card + "/none/source"))
+        pr = "https://github.com/example-org/app/pull/7"
+        for _ in range(2):                                              # the second time adds nothing
+            self.assertEqual(self.post({"action": "add-link", "card": "test-card", "url": pr + "/files#x"}, token=self.token)[0], 200)
+        self.assertEqual(self.app.store.load("test-card")[0].links, [pr])   # the PR of the pasted sub-page
+        self.assertEqual((pages()["pr"], pages()["files"]), (pr, pr + "/files"))
+        self.assertEqual(self.post({"action": "add-link", "card": "test-card", "url": "not a link"}, token=self.token)[0], 400)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.get("/api/card-pages?card=no-such-card")
+        self.assertEqual(ctx.exception.code, 404)
 
     def test_the_pages_have_the_board_icon(self):
         import urllib.request

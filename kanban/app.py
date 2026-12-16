@@ -15,6 +15,7 @@ from kanban.fsutil import atomic_write
 from kanban.launcher import Launcher
 from kanban.live import LiveRegistry
 from kanban.model import DEFAULT_PRIORITY, SIDE_STAGES, Card, row_of, stages_of
+from kanban.pages import card_pages
 from kanban.paths import Paths
 from kanban.prstatus import PRStatusCache, failing_key, gh_json, is_issue_url, is_pr_url, pr_left
 from kanban.refresher import read_status
@@ -133,6 +134,12 @@ class App:
         return {"source": source, "card": card, "move": move,
                 "stages": list(stages_of(card["kind"])) if card else [],
                 "can_create": card is None and newcard.can_make(source), "my_move": board["my_move"][:8]}
+
+    def pages(self, card_id: str) -> dict:
+        """The pages of a card for the members of an iTerm2 workgroup (kanban/pages.py). KeyError: no such card."""
+        if not self.store.exists(card_id):
+            raise KeyError(card_id)
+        return card_pages(self.store.load(card_id)[0], self.prs)
 
     def report(self, since: Optional[str] = None, until: Optional[str] = None) -> dict:
         """The work report for since..until (YYYY-MM-DD, both included; default: this week from Monday)."""
@@ -330,6 +337,10 @@ class App:
             return self._mutate(p, lambda c: actions.set_fields(c, **p["fields"]))
         if action == "source":
             return self._mutate(p, lambda c: actions.set_source(c, p.get("url")))
+        if action == "add-link":
+            # A pasted address of a sub-page (/files, a comment) is the link of its issue or PR.
+            url = newcard.page_source(p.get("url") or "")
+            return self._mutate(p, lambda c: actions.add_link(c, url))
         if action == "summary":
             by = self._writer()[0]
             return self._mutate(p, lambda c: actions.set_summary(c, p["text"], by, actions.iso_now(now)))

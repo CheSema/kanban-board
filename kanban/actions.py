@@ -113,6 +113,13 @@ def set_fields(card: Card, **fields) -> Card:
     return _checked(_copy(card, **fields))
 
 
+def add_link(card: Card, url: str) -> Card:
+    """The card with `url` as one more link; a link the card has already is not added twice."""
+    if url in card.links:
+        return card
+    return _checked(_copy(card, links=[*card.links, url]))
+
+
 def set_source(card: Card, url: Optional[str]) -> Card:
     return _checked(_copy(card, source=url or None))
 
