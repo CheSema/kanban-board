@@ -315,6 +315,86 @@ class RefresherTest(unittest.TestCase):
     def request(self, card_id):
         __import__("kanban.app", fromlist=["App"]).App(self.paths).request_refresh(card_id)
 
+    def control(self, what):
+        return __import__("kanban.app", fromlist=["App"]).App(self.paths).act("summaries", {"do": what})
+
+    def test_pause_stops_new_runs_and_resume_runs_the_queue(self):
+        self.card("a")
+        self.card("b")
+        r = self.refresher()
+        self.request("a")
+        r.take_requests()
+        self.control("pause")
+        r.take_requests()
+        self.assertTrue(r.status()["paused"])
+        self.drain(r)
+        self.assertEqual(self.ran, [])                                    # nothing starts
+        self.request("b")                                                 # a request waits in the queue
+        r.take_requests()
+        self.assertEqual(r.status()["queue"], 2)
+        self.card("c", summary=None, summary_updated=None, summary_by=None)
+        self.advance(hours=6)                                             # the 15:00 pass comes and goes
+        r.schedule_passes()
+        self.assertEqual(r.status()["queue"], 2)                          # no scheduled pass while paused
+        r = self.refresher()                                              # the board server restarts: still paused
+        self.assertTrue(r.status()["paused"])
+        self.drain(r)
+        self.assertEqual(self.ran, [])
+        self.control("resume")
+        r.take_requests()
+        self.assertFalse(r.status()["paused"])
+        r.schedule_passes()                                               # the missed pass is made up
+        self.drain(r)
+        self.assertEqual(sorted(self.ran), ["a", "b", "c"])
+        with self.assertRaises(ValueError):
+            self.control("explode")
+
+    def test_clear_queue_drops_the_waiting_jobs(self):
+        self.card("a")
+        self.card("b")
+        r = self.refresher()
+        self.request("a")
+        self.request("b")
+        r.take_requests()
+        self.assertEqual(r.status()["queue"], 2)
+        self.control("clear")
+        r.take_requests()
+        self.assertEqual(r.status()["queue"], 0)
+        self.drain(r)
+        self.assertEqual(self.ran, [])
+        self.request("a")                                                 # asked for after the clear: it stays
+        self.control("clear")
+        self.request("b")
+        r.take_requests()
+        self.drain(r)
+        self.assertEqual(sorted(self.ran), ["a", "b"])                    # the clear comes first, whatever the file order
+
+    def test_refresh_all_skips_the_cards_where_nothing_changed(self):
+        self.card("a")                                                    # its summary is newer than its last change
+        self.card("b", summary=None, summary_updated=None, summary_by=None)   # no summary yet
+        self.card("c", updated="2026-12-14T09:30:00Z")                    # changed after its summary
+        self.card("d", stage="done")                                      # done, and nothing changed
+        self.card("e", stage="done", updated="2026-12-14T09:30:00Z")      # done cards only on request: this is one
+        r = self.refresher()
+        self.request(None)
+        r.take_requests()
+        self.drain(r)
+        self.assertEqual(sorted(self.ran), ["b", "c", "e"])
+
+    def test_refresh_of_one_column(self):
+        App = __import__("kanban.app", fromlist=["App"]).App
+        self.card("a", stage="code")
+        self.card("b", stage="pr")
+        self.card("c", kind="review", stage="code" if False else "to-review")
+        r = self.refresher()
+        out = App(self.paths).act("refresh", {"row": "work", "stage": "code"})
+        self.assertEqual(out["count"], 1)
+        r.take_requests()
+        self.drain(r)
+        self.assertEqual(self.ran, ["a"])
+        with self.assertRaises(ValueError):
+            App(self.paths).act("refresh", {"row": "work", "stage": "no-such-stage"})
+
     def test_invalid_card_does_not_stop_other_jobs(self):
         self.card("a")
         self.card("bad")

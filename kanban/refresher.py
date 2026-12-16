@@ -187,6 +187,8 @@ class Refresher:
         self._save()
 
     def schedule_passes(self) -> None:
+        if self.state.get("paused"):
+            return   # no pass while paused; the pass that was missed comes after the resume
         now = self.clock()
         self._loop_pass(now)
         latest = max(b for b in self._boundaries(now) if b <= self._local(now))
@@ -195,31 +197,44 @@ class Refresher:
         sessions = self.index.refresh()
         stamp = now.timestamp()
         for card, _ in self.store.load_all().cards:
-            if card.stage == "new":
-                # Untriaged cards: a first summary, then only when their PR or issue changed, and only
-                # at a pass (no event runs): the review search adds many of them.
-                due = card.summary_updated is None or self._links_changed(card)
-            else:
-                due = self._open(card) and self._changed_since_summary(card, sessions)
-            if due:
+            if self._needs_summary(card, sessions):
                 self._pend(card.id, "scheduled", stamp, REASONS["scheduled"])
         self.state["last_pass"] = stamp
         self._save()
 
+    def _needs_summary(self, card, sessions: dict, closed_too: bool = False) -> bool:
+        """A pass, or "refresh all" (closed_too: done, deferred and taken cards as well), would write a
+        new summary for this card."""
+        if card.stage == "new":
+            # Untriaged cards: a first summary, then only when their PR or issue changed, and only
+            # at a pass (no event runs): the review search adds many of them.
+            return card.summary_updated is None or self._links_changed(card)
+        return (closed_too or self._open(card)) and self._changed_since_summary(card, sessions)
+
     def take_requests(self) -> None:
+        """Requests are files in cache/refresh-requests: a card id (refresh that card), `_all` (every card
+        that needs a new summary), and the controls `_clear` (drop the waiting jobs), `_pause`, `_resume`."""
         folder = self.paths.cache_dir / "refresh-requests"
         if not folder.exists():
             return
         now = self.clock().timestamp()
-        for request in sorted(folder.iterdir()):
-            if request.name != "_all" and not CARD_ID_RE.match(request.name):
-                request.unlink(missing_ok=True)   # .DS_Store, a temp file left by a crash: not a request
-                continue
-            if request.name == "_all":
+        requests = sorted(folder.iterdir(), key=lambda r: (r.name != "_clear", r.name))   # the clear first:
+        for request in requests:                                 # what is asked for with it, or after it, stays
+            if request.name == "_clear":
+                for entry in self.state["cards"].values():
+                    entry["pending"] = None
+                    entry.pop("blocked", None)
+            elif request.name in ("_pause", "_resume"):
+                self.state["paused"] = request.name == "_pause"
+            elif request.name == "_all":
+                sessions = self.index.refresh()
                 for card, _ in self.store.load_all().cards:
-                    self._pend(card.id, "demand", now, REASONS["demand"])
-            elif self.store.exists(request.name):
+                    # Also done and deferred cards (they get a summary only on request), when they changed.
+                    if self._needs_summary(card, sessions, closed_too=True):
+                        self._pend(card.id, "demand", now, REASONS["demand"])
+            elif CARD_ID_RE.match(request.name) and self.store.exists(request.name):
                 self._pend(request.name, "demand", now, REASONS["demand"])
+            # Anything else (.DS_Store, a temp file left by a crash) is not a request.
             request.unlink(missing_ok=True)
         self._save()
 
@@ -232,6 +247,8 @@ class Refresher:
 
     def next_job(self):
         self._new_day()
+        if self.state.get("paused"):
+            return None   # the user paused the summaries: nothing starts; runs under way finish
         now = self.clock().timestamp()
         sessions = None
         due = []
@@ -371,7 +388,7 @@ def status_from_state(state: dict, now: datetime, tz: Optional[tzinfo] = None) -
     for card_id in running:
         cards.setdefault(card_id, {"state": "running", "detail": "", "reason": ""})
     return {"running": running, "queue": queue, "runs_today": state.get("runs_today", 0),
-            "limit": DAILY_LIMIT, "next_pass": _next_pass(now, tz).isoformat(), "cards": cards}
+            "paused": bool(state.get("paused")), "limit": DAILY_LIMIT, "next_pass": _next_pass(now, tz).isoformat(), "cards": cards}
 
 
 def read_status(paths: Paths, clock: Callable[[], datetime], tz: Optional[tzinfo] = None) -> dict:

@@ -114,6 +114,28 @@ class App:
         atomic_write(self.paths.cache_dir / "refresh-requests" / name, actions.iso_now(self.clock()))
         return {"ok": True, "requested": name}
 
+    def request_refresh_stage(self, row: str, stage: str) -> dict:
+        """Ask the refresher to refresh every card of one column now."""
+        if row not in ("work", "review") or stage not in stages_of("review" if row == "review" else "fix"):
+            raise ValueError(f"no column {stage!r} in the {row!r} row")
+        cards = [c.id for c, _ in self.store.load_all().cards if row_of(c.kind) == row and c.stage == stage]
+        for card_id in cards:
+            atomic_write(self.paths.cache_dir / "refresh-requests" / card_id, actions.iso_now(self.clock()))
+        return {"ok": True, "requested": f"{row}/{stage}", "count": len(cards)}
+
+    SUMMARY_CONTROLS = {"pause": "_pause", "resume": "_resume", "clear": "_clear"}
+
+    def control_summaries(self, what: str) -> dict:
+        """Pause or resume the background summary runs, or drop the waiting ones (the refresher in the
+        board server reads the request at its next step)."""
+        if what not in self.SUMMARY_CONTROLS:
+            raise ValueError("summaries: 'do' is pause, resume or clear")
+        folder = self.paths.cache_dir / "refresh-requests"
+        if what in ("pause", "resume"):   # the last word counts
+            (folder / self.SUMMARY_CONTROLS["resume" if what == "pause" else "pause"]).unlink(missing_ok=True)
+        atomic_write(folder / self.SUMMARY_CONTROLS[what], actions.iso_now(self.clock()))
+        return {"ok": True, "requested": what}
+
     # Review cards nobody has taken up yet: their PRs are re-read hourly, not every 10 minutes.
     SLOW_REVIEW_STAGES = ("new", "taken")
 
@@ -372,7 +394,11 @@ class App:
             atomic_write(self.paths.cache_dir / "review-search-request", actions.iso_now(now))
             return {"ok": True, "requested": "reviews"}
         if action == "refresh":
+            if p.get("stage"):
+                return self.request_refresh_stage(p.get("row") or "work", p["stage"])
             return self.request_refresh(None if p.get("all") else p["card"])
+        if action == "summaries":
+            return self.control_summaries(p.get("do") or "")
         if action == "archive":
             return self._archive(p["card"], p["outcome"], now)
         if action == "open":
