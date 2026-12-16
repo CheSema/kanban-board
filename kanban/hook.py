@@ -167,8 +167,10 @@ def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, c
 
 POLL_SECONDS = 0.25  # between two questions "is the tab in its workgroup?"
 SETUP_TRIES = 100    # about 30 seconds with the time of the questions
-SETTLE_SECONDS = 4   # from "the tab is in its workgroup" to "its members are ready"
-REPAIR_SECONDS = 6   # then to the second pass, which repairs the pages that iTerm2 lost all the same
+# When the helper sends the pages, in seconds after the tab is in its workgroup. iTerm2 makes the members
+# of a new tab one after another and has no sign for "ready"; a page that comes too early is lost. So the
+# pages go out at once and three more times: each pass repairs what the pass before lost.
+PASS_AT = (0, 2, 5, 10)
 PROBE_VARIABLE = "user.boardProbe"   # a variable no member shows
 
 
@@ -185,8 +187,8 @@ def _in_workgroup(show: Callable, iterm_session: str) -> bool:
 
 def tab_setup(paths: Paths, iterm_session: str, session_id: str, show: Callable = show_in_workgroup,
               name: Callable = name_iterm_tab, sleep: Callable = time.sleep) -> None:
-    """Wait until the session's tab is in its workgroup and the workgroup has made its members, then set
-    the members' pages and the tab name (the workgroup names the tab "Chat" when it takes it in).
+    """Wait until the session's tab is in its workgroup, then set the members' pages (in several passes,
+    PASS_AT) and the tab name (the workgroup names the tab "Chat" when it takes it in).
     Run by the background helper."""
     store = Store(paths)
     for _ in range(SETUP_TRIES):
@@ -200,27 +202,26 @@ def tab_setup(paths: Paths, iterm_session: str, session_id: str, show: Callable 
         SentPages(paths).set(session_id, iterm_session, {}, workgroup=False)
         log(paths, f"tab {iterm_session} of {session_id} is not in a workgroup after {SETUP_TRIES} tries: its members have no pages")
         return
-    # iTerm2 makes the members one after another, and it has no sign for "all are ready".
-    sleep(SETTLE_SECONDS)
-    cards = [c for c, _ in store.load_all().cards]
-    found = card_for(cards, session_id)
-    if found is None:
-        return
-    if not _set_pages(paths, show, iterm_session, card_pages(found[0], PRStatusCache(paths)), session_id):
-        log(paths, f"tab {iterm_session} of {session_id} left its workgroup before it got its pages")
-        return
-    clean = "".join(ch for ch in name_for(cards, session_id) if ch.isprintable())[:TAB_NAME_MAX]
-    try:
-        name(iterm_session, clean)
-    except Exception as e:
-        log(paths, f"name the tab of {session_id}: {e}")
-    # The fixed wait above is a guess: on a busy machine iTerm2 is not ready, or the user opened a member
-    # before its page came, and the member stays blank. The second pass sends every page again in another
-    # spelling; a member that shows its page keeps it.
-    sleep(REPAIR_SECONDS)
-    found = card_for([c for c, _ in store.load_all().cards], session_id)
-    if found is not None:
-        _set_pages(paths, show, iterm_session, card_pages(found[0], PRStatusCache(paths)), session_id)
+    before = 0
+    for number, at in enumerate(PASS_AT):
+        if at > before:
+            sleep(at - before)
+        before = at
+        cards = [c for c, _ in store.load_all().cards]
+        found = card_for(cards, session_id)
+        if found is None:
+            return
+        # Every pass spells the pages the other way (see _set_pages): iTerm2 loads a page it lost, and a
+        # member that shows its page stays on it.
+        if not _set_pages(paths, show, iterm_session, card_pages(found[0], PRStatusCache(paths)), session_id):
+            log(paths, f"tab {iterm_session} of {session_id} left its workgroup before it got its pages")
+            return
+        if number in (0, len(PASS_AT) - 1):   # the workgroup names the tab "Chat" while it makes its members
+            clean = "".join(ch for ch in name_for(cards, session_id) if ch.isprintable())[:TAB_NAME_MAX]
+            try:
+                name(iterm_session, clean)
+            except Exception as e:
+                log(paths, f"name the tab of {session_id}: {e}")
 
 
 def finish_tab_later(iterm_session: str, session_id: str) -> None:

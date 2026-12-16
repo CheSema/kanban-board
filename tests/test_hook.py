@@ -374,18 +374,23 @@ class HookTest(unittest.TestCase):
                        sleep=slept.append)
         # The probe is a variable no member shows: it must not use up the page of a member.
         self.assertEqual(calls[0][:3], ("Card", hook.PROBE_VARIABLE, 2))
-        # In the workgroup; then time for its members; then time before the second pass.
-        self.assertEqual(slept, [hook.POLL_SECONDS] * 2 + [hook.SETTLE_SECONDS, hook.REPAIR_SECONDS])
+        # In the workgroup: the first pass at once, the next ones 2, 5 and 10 seconds after it.
+        self.assertEqual(hook.PASS_AT, (0, 2, 5, 10))
+        self.assertEqual(slept, [hook.POLL_SECONDS] * 2 + [2, 3, 5])
         members = [("Card", "user.cardURL"), ("Source", "user.sourceURL"), ("PR", "user.prURL"),
                    ("Files", "user.filesURL"), ("CI", "user.ciURL"), ("Browser", "user.browserURL")]
-        first, second = calls[1:7], calls[7:]
-        self.assertEqual(([c[:2] for c in first], [c[:2] for c in second]), (members, members))
-        self.assertTrue(all(c[2] == 3 for c in first))                    # every page after the settle time
-        self.assertEqual(named, [("TAB-1", "test-card: fix", 3)])         # after the workgroup named the tab "Chat"
-        # The second pass repairs a page that iTerm2 lost: the same page in another spelling, because
-        # iTerm2 does not load an address it believes it has loaded. A member that shows the page stays.
-        self.assertTrue(all(c[2] == 4 for c in second))
-        self.assertEqual([c[3] for c in second], [c[3] + "#" for c in first])
+        passes = [calls[1 + 6 * i:7 + 6 * i] for i in range(4)]
+        self.assertEqual(len(calls), 25)
+        for i, one in enumerate(passes):
+            self.assertEqual([c[:2] for c in one], members)
+            self.assertTrue(all(c[2] == 2 + i for c in one))              # pass i comes after i waits
+        # iTerm2 loses a page that comes before its member is ready, and it does not load an address that it
+        # believes it has loaded. So each pass spells the pages the other way; a member that shows its
+        # page stays on it, because only the fragment changes.
+        base = [c[3] for c in passes[0]]
+        self.assertEqual([[c[3] for c in one] for one in passes[1:]], [[u + "#" for u in base], base, [u + "#" for u in base]])
+        # The workgroup names the tab "Chat" while it makes its members: the name is set at the start and at the end.
+        self.assertEqual(named, [("TAB-1", "test-card: fix", 2), ("TAB-1", "test-card: fix", 5)])
         calls.clear()
         self.deps.show_page = show
         self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")
@@ -393,7 +398,7 @@ class HookTest(unittest.TestCase):
         slept.clear()
         state["tries"] = -100                                              # never in a workgroup: give up, and say so
         hook.tab_setup(self.paths, "TAB-2", A, show=show, name=lambda iterm, n: named.append(n), sleep=slept.append)
-        self.assertEqual((len(slept), len(named)), (hook.SETUP_TRIES, 1))
+        self.assertEqual((len(slept), len(named)), (hook.SETUP_TRIES, 2))
         self.assertEqual(hook.POLL_SECONDS, 0.25)                         # four questions a second
         self.assertIn(f"tab TAB-2 of {A} is not in a workgroup after {hook.SETUP_TRIES} tries", self.paths.hook_log.read_text())
 
