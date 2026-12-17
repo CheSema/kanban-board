@@ -11,6 +11,7 @@ from typing import Callable, Optional
 
 from kanban import actions, config, intake, journal, newcard, report, view
 from kanban.backports import BackportCache
+from kanban.family import SyncCache, card_families
 from kanban.fsutil import atomic_write
 from kanban.launcher import Launcher
 from kanban.live import LiveRegistry
@@ -42,6 +43,7 @@ class App:
         self.registry = LiveRegistry(paths)
         self.prs = PRStatusCache(paths, run_gh) if run_gh else PRStatusCache(paths)
         self.backports = BackportCache(paths, run_gh) if run_gh else BackportCache(paths)
+        self.syncs = SyncCache(paths, run_gh) if run_gh else SyncCache(paths)
         self.launcher = launcher or Launcher()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.gh = run_gh or gh_json   # runs `gh <args>` and returns its output
@@ -143,8 +145,8 @@ class App:
         """The card of a browser page, for the Chrome extension: the card that has the page's issue, PR or
         Slack thread, the user's move on it, and whether a card can be made. When several cards have the
         page, the best one is `card` and the rest are `others`: a card with the page as its source comes
-        before a card that only links it; then an open card before a done one; then the card that changed
-        last."""
+        before a card that links it, and that before a card where the page is a sync PR or a backport of one
+        of its PRs; then an open card before a done one; then the card that changed last."""
         source = newcard.page_source(url)
         own = _OWN_CARD_PAGE.match(url or "")   # the board's own page of a card
         board = self.board()
@@ -161,6 +163,8 @@ class App:
                     is_source = bool(c["source"]) and intake.norm_url(c["source"]) == source
                     if is_source or source in {intake.norm_url(l["url"]) for l in c["links"]}:
                         found.append(((0 if is_source else 1, c["stage"] == "done", c["updated"] or ""), c))
+                    elif source in self._family_urls(c):   # a sync PR or a backport that the board found
+                        found.append(((2, c["stage"] == "done", c["updated"] or ""), c))
         # Rank, open first, then the newest change (a later time sorts first).
         found.sort(key=lambda f: f[0][2], reverse=True)
         found.sort(key=lambda f: f[0][:2])
@@ -170,6 +174,17 @@ class App:
                 "others": [{"id": c["id"], "title": c["title"], "stage": c["stage"]} for _, c in found[1:]],
                 "stages": list(stages_of(card["kind"])) if card else [],
                 "can_create": card is None and newcard.can_make(source), "my_move": board["my_move"][:8]}
+
+    @staticmethod
+    def _family_urls(card_view: dict) -> set:
+        """The sync PRs and the backports in the PR families of a card (view)."""
+        urls = set()
+        for family in card_view["families"]:
+            urls.update(b["url"] for b in family["backports"])
+            if family["sync"] is not None:
+                urls.add(family["sync"]["url"])
+                urls.update(b["url"] for b in family["sync"]["backports"])
+        return {intake.norm_url(u) for u in urls}
 
     def pages(self, card_id: str) -> dict:
         """The pages of a card for the members of an iTerm2 workgroup (kanban/pages.py). KeyError: no such card."""
@@ -226,10 +241,33 @@ class App:
         before = {url: self.prs.cached(url) for _, url in own}
         self.prs.refresh_stale(urls, time.time(), threads_for=threads_for, slow=slow - threads_for, force=force)
         self._journal_pr_changes(own, before)
-        # Cards in "backports": find the bot's cherry-pick and backport PRs of their merged PRs.
-        merged = [s.url for card in cards if card.stage == "backports"
-                  for s in (self.prs.cached(u) for u in card.links if is_pr_url(u)) if s is not None and s.state == "MERGED"]
-        self.backports.refresh(merged, time.time(), force=force)
+        self._refresh_families(cards, force)
+
+    def _refresh_families(self, cards: list, force: bool) -> None:
+        """The PR families of the work cards (kanban/family.py): look up the sync PR of every PR, then the
+        bot's cherry-pick and backport PRs of every merged PR and merged sync PR. PRs that are only on done
+        cards are read every 6 hours."""
+        now = time.time()
+        work = [card for card in cards if row_of(card.kind) == "work"]
+        closed = ("done", "deferred")
+        pr_links = lambda group: {u.rstrip("/") for card in group for u in card.links if is_pr_url(u)}
+        active = pr_links(c for c in work if c.stage not in closed)
+        every = pr_links(work)
+        self.syncs.refresh(every, now, force=force, slow=every - active)
+        merged, merged_active = set(), set()
+
+        class NoBackports:   # only the PRs and their sync PRs matter here
+            cached = staticmethod(lambda url: None)
+        for card in work:
+            for family in card_families(card, self.prs, self.syncs, NoBackports):
+                s = self.prs.cached(family["url"])
+                found = [family["url"]] if s is not None and s.state == "MERGED" else []
+                if family["sync"] is not None and family["sync"]["state"] == "MERGED":
+                    found.append(family["sync"]["url"])
+                merged.update(found)
+                if card.stage not in closed:
+                    merged_active.update(found)
+        self.backports.refresh(merged, now, force=force, slow=merged - merged_active)
 
     def board(self, filters: view.Filters = view.Filters(), refresh_prs: bool = False) -> dict:
         if refresh_prs:
@@ -240,7 +278,7 @@ class App:
             return view.build(loaded, sessions, self.registry, self.prs, filters, self.clock(), self.index.bad_lines,
                               refresh=read_status(self.paths, self.clock),
                               archived_sessions=self.store.archived_session_ids(), intake=self._intake_status(),
-                              backports=self.backports)
+                              backports=self.backports, syncs=self.syncs)
 
     def _writer(self):
         """Who writes, and since when a refresh run must not overwrite others' changes."""

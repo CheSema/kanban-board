@@ -427,6 +427,42 @@ class ViewTest(unittest.TestCase):
         b = view.build(loaded, {}, self.reg, self.prs, view.Filters(), NOW, backports=cache)
         return self.column(b, "work", stage)["cards"][0], b
 
+    def test_families_put_the_sync_pr_and_the_backports_under_their_pr(self):
+        pub, priv = "https://github.com/example-org/app/pull/100", "https://github.com/example-org/app-private/pull/50"
+        card, _ = self.backport_board(lambda pub, priv: {
+            pub: [(205, "backport", "26.3", dict(state="MERGED"))],
+            priv: [(301, "backport", "26.12", dict(checks="pending", pending=1, total=4, repo="app-private"))]}, stage="watch")
+        (f,) = card["families"]
+        self.assertEqual((f["url"], f["pr"]["label"]), (pub, "merged"))
+        self.assertEqual([(x["release"], x["text"]) for x in f["backports"]], [("26.3", "merged")])
+        self.assertEqual((f["sync"]["url"], f["sync"]["pr"]["label"]), (priv, "merged"))
+        self.assertEqual([(x["release"], x["tone"]) for x in f["sync"]["backports"]], [("26.12", "wait")])   # under the sync PR
+        # The sync PR that somebody typed on the card is part of the family: the page does not list it twice.
+        self.assertEqual([(l["url"], l["member"]) for l in card["links"]], [(pub, False), (priv, True)])
+        self.assertEqual([r["label"] for r in card["status"]], [])       # the Backports rows are for the backports stage
+
+    def test_a_family_takes_the_sync_pr_that_the_board_found(self):
+        from kanban.family import SyncCache
+        from kanban.prstatus import PRStatus
+        pub, priv = "https://github.com/example-org/app/pull/100", "https://github.com/example-org/app-private/pull/50"
+        issue = "https://github.com/example-org/app/issues/9"
+        self.prs._entries[pub] = PRStatus(url=pub, state="OPEN", review="", checks="pass", fetched=0.0, head_ref="fix")
+        syncs = SyncCache(self.paths, run_gh=lambda a: "[]")
+        syncs._entries = {pub: {"fetched": 0.0, "pr": {"url": priv, "number": 50, "state": "OPEN", "checks": "fail",
+                                                       "total": 9, "pending": 0, "failed": 2}}}
+        loaded = LoadResult(cards=[(make_card(stage="pr", links=[pub, issue]), 1)], errors=[])
+        board = view.build(loaded, {}, self.reg, self.prs, view.Filters(), NOW, syncs=syncs)
+        card = self.column(board, "work", "pr")["cards"][0]
+        (f,) = card["families"]
+        self.assertEqual((f["sync"]["url"], f["sync"]["pr"]["state"], f["sync"]["pr"]["checks"], f["sync"]["backports"]),
+                         (priv, "OPEN", "fail", []))
+        self.assertEqual([(l["url"], l["member"], l["related"]) for l in card["links"]], [(pub, False, False), (issue, False, True)])
+        other = view.build(loaded, {}, self.reg, self.prs, view.Filters(), NOW)       # a found sync PR changes the page
+        self.assertNotEqual(board["version"], other["version"])
+        review = LoadResult(cards=[(make_card(id="r", kind="review", stage="to-review", source=pub), 1)], errors=[])
+        r = self.column(view.build(review, {}, self.reg, self.prs, view.Filters(), NOW, syncs=syncs), "review", "to-review")["cards"][0]
+        self.assertEqual(r["families"], [])
+
     def test_backports_row_per_merged_pr_with_one_state_per_release(self):
         card, b = self.backport_board(lambda pub, priv: {
             pub: [(201, "backport", "26.12", dict(checks="fail", failed=2, total=9)), (202, "cherrypick", "26.11", {}),

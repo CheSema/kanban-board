@@ -210,18 +210,30 @@ function linksSection(card) {
     h("td", { class: prClass(pr) }, pr ? pr.checks : ""),
     h("td", {}, pr && pr.review ? pr.review.toLowerCase().replace(/_/g, " ") : ""));
   if (card.source) rows.push(row(card.source, "source", null));
-  // A private sync PR comes right under its public PR (the view orders them): one change in two repos.
-  for (const l of [...card.links.filter(l => !l.related), ...card.links.filter(l => l.related)]) {
-    rows.push(l.sync_of ? row(l.url, `sync PR of ${linkLabel(l.sync_of)}`, l.pr, "sync")
-      : row(l.url, l.related ? "related" : "PR", l.pr));
-    // The backports of a merged PR, one line per release, under it.
-    for (const b of (card.backports || []).filter(b => b.origin === l.url.replace(/\/$/, ""))) {
-      rows.push(h("tr", { class: "sync bp" },
-        h("td", {}, "↳ ", h("a", { href: b.url, target: "_blank", rel: "noopener noreferrer" }, linkLabel(b.url))),
-        h("td", {}, `backport to ${b.release}`),
-        h("td", { class: `st-part ${b.tone}`, colspan: "3" }, b.text)));
+  // The backports of one PR, one line per release, one level under that PR.
+  const backportRows = (states, level) => states.map(b => h("tr", { class: `fam lvl${level}` },
+    h("td", {}, "↳ ", h("a", { href: b.url, target: "_blank", rel: "noopener noreferrer" }, linkLabel(b.url))),
+    h("td", {}, `backport to ${b.release}`),
+    h("td", { class: `st-part ${b.tone}`, colspan: "3" }, b.text)));
+  // A PR family: the PR; under it its backports and its sync PR; under the sync PR its backports.
+  const inFamily = new Set();
+  for (const f of card.families || []) {
+    inFamily.add(f.url);
+    rows.push(row(f.url, "PR", f.pr), ...backportRows(f.backports, 1));
+    if (f.sync) {
+      rows.push(h("tr", { class: "fam lvl1" },
+        h("td", {}, "⇄ ", h("a", { href: f.sync.url, target: "_blank", rel: "noopener noreferrer", class: prClass(f.sync.pr) },
+          linkLabel(f.sync.url))),
+        h("td", {}, "sync PR"),
+        h("td", {}, f.sync.pr.label || f.sync.pr.state.toLowerCase()),
+        h("td", { class: prClass(f.sync.pr) }, f.sync.pr.checks),
+        h("td", {}, f.sync.pr.review ? f.sync.pr.review.toLowerCase().replace(/_/g, " ") : "")),
+        ...backportRows(f.sync.backports, 2));
     }
   }
+  // What is left: PR links outside a family (a review card's), then everything else the card links.
+  for (const l of card.links.filter(l => !l.related && !l.member && !inFamily.has(l.url.replace(/\/$/, "")))) rows.push(row(l.url, "PR", l.pr));
+  for (const l of card.links.filter(l => l.related)) rows.push(row(l.url, "related", l.pr));
   const view = h("div", {},
     rows.length ? h("table", { class: "cp-table" },
       h("thead", {}, h("tr", {}, ["Link", "Role", "State", "Checks", "Review"].map(t => h("th", {}, t)))),

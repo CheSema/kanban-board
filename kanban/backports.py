@@ -17,6 +17,7 @@ from kanban.paths import Paths
 from kanban.prstatus import _PR_PARTS, _check_counts, _checks, gh_json
 
 TTL = 600
+TTL_SLOW = 6 * 3600   # PRs of done cards
 
 
 class BackportCache:
@@ -59,14 +60,16 @@ class BackportCache:
                         "pending": pending, "failed": failed})
         return prs
 
-    def refresh(self, origins: Iterable[str], now: float, force: bool = False) -> None:
-        """Read again the merged PRs whose result is older than the interval (force: all of them)."""
+    def refresh(self, origins: Iterable[str], now: float, force: bool = False, slow: Iterable[str] = ()) -> None:
+        """Read again the merged PRs whose result is older than the interval (force: all of them; slow:
+        the PRs that are read every 6 hours only)."""
+        slow = {o.rstrip("/") for o in slow}
         with self._lock:
             entries = dict(self._entries)
             changed = False
             for origin in sorted({o.rstrip("/") for o in origins if _PR_PARTS.match(o.rstrip("/"))}):
                 old = entries.get(origin)
-                if old is not None and not force and now - old["fetched"] <= self.ttl:
+                if old is not None and not force and now - old["fetched"] <= (TTL_SLOW if origin in slow else self.ttl):
                     continue
                 try:
                     prs = self._read(origin)

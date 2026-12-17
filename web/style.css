@@ -197,6 +197,13 @@ button.small { font-size: 11px; padding: 0 6px; margin-top: 4px; }
 .left.done { color: var(--green); }
 .card > .sessions { margin: 2px 0 3px; }
 .card > details.old { margin: 0 0 3px; }
+.cp-table tr.fam td { border-top: none; }
+.cp-table tr.fam.lvl1 td:first-child { padding-left: 20px; }
+.cp-table tr.fam.lvl2 td:first-child { padding-left: 40px; }
+.cp-table tr:has(+ tr.fam) td { border-bottom-style: dotted; }
+.family { display: inline-flex; gap: 3px 5px; flex-wrap: wrap; align-items: center; }
+.family + .family { border-left: 1px solid var(--line); padding-left: 6px; }
+.bp-mark { font-size: 10px; cursor: default; }
 .cp-table tr.sync td { border-top: none; }
 .cp-table tr.sync td:first-child { padding-left: 16px; }
 .cp-table tr:has(+ tr.sync) td { border-bottom-style: dotted; }

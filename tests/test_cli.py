@@ -258,22 +258,55 @@ class CliTest(unittest.TestCase):
         self.assertEqual([kw["force"] for kw in seen], [False, True])
         self.assertNotIn("fast", seen[0])   # PR-loop PRs use the normal 10 minutes (user, 2026-12-15)
 
-    def test_pr_poll_finds_backports_only_for_cards_in_backports(self):
+    def test_pr_poll_looks_up_the_family_of_every_pr_on_a_work_card(self):
         calls = []
 
         def gh(args):
             calls.append(args)
             if args[:2] == ["pr", "list"]:
+                if "--head" in args and args[args.index("--head") + 1] == "sync/pr/1":
+                    return json.dumps([{"number": 50, "url": "https://github.com/example-org/app-private/pull/50",
+                                        "state": "MERGED", "headRefName": "sync/pr/1", "statusCheckRollup": []}])
                 return "[]"
             return json.dumps({"state": "MERGED", "reviewDecision": "", "statusCheckRollup": []})
-        self.app.prs.run_gh = gh
-        self.app.backports.run_gh = gh
-        merged, other = ("https://github.com/example-org/app/pull/1", "https://github.com/example-org/app/pull/2")
-        self.run_cli("new", "B", "--kind", "fix", "--id", "b", "--stage", "backports", "--link", merged)
-        self.run_cli("new", "W", "--kind", "fix", "--id", "w", "--stage", "watch", "--link", other)
+        self.app.prs.run_gh = self.app.backports.run_gh = self.app.syncs.run_gh = gh
+        pr = lambda n: f"https://github.com/example-org/app/pull/{n}"
+        self.run_cli("new", "B", "--kind", "fix", "--id", "b", "--stage", "backports", "--link", pr(1))
+        self.run_cli("new", "W", "--kind", "fix", "--id", "w", "--stage", "watch", "--link", pr(2))
+        self.run_cli("new", "D", "--kind", "fix", "--id", "d", "--stage", "done", "--link", pr(4))
+        self.run_cli("new", "R", "--kind", "review", "--id", "r", "--source", pr(3))    # someone else's PR: no family
         self.app.refresh_prs()
         lists = [a for a in calls if a[:2] == ["pr", "list"]]
-        self.assertEqual([(a[3], a[a.index("--search") + 1]) for a in lists], [("example-org/app", "1 in:title")])
+        heads = sorted(a[a.index("--head") + 1] for a in lists if "--head" in a)
+        self.assertEqual(heads, ["sync/pr/1", "sync/pr/2", "sync/pr/4"])               # the sync PR of each PR
+        searches = sorted((a[3], a[a.index("--search") + 1]) for a in lists if "--search" in a)
+        self.assertEqual(searches, [("example-org/app", "1 in:title"), ("example-org/app", "2 in:title"),
+                                    ("example-org/app", "4 in:title"),
+                                    ("example-org/app-private", "50 in:title")])       # and of the sync PR that was found
+        calls.clear()
+        self.app.refresh_prs()
+        self.assertEqual([a for a in calls if a[:2] == ["pr", "list"]], [])            # all answers are fresh
+        board = self.app.board()
+        card = next(c for row in board["rows"] for col in row["columns"] for c in col["cards"] if c["id"] == "b")
+        self.assertEqual(card["families"][0]["sync"]["url"], "https://github.com/example-org/app-private/pull/50")
+
+    def test_families_of_done_cards_are_read_rarely(self):
+        from kanban.backports import BackportCache
+        from kanban.family import SyncCache
+        calls = []
+
+        def gh(args):
+            calls.append(args)
+            return "[]"
+        pr = "https://github.com/example-org/app/pull/4"
+        backports, syncs = BackportCache(self.paths, run_gh=gh), SyncCache(self.paths, run_gh=gh)
+        for cache in (backports, syncs):
+            cache.refresh([pr], now=1000.0, slow={pr})
+            cache.refresh([pr], now=1000.0 + 3 * 3600, slow={pr})      # a done card: nothing new for 6 hours
+            self.assertEqual(len(calls), 1)
+            cache.refresh([pr], now=1000.0 + 3 * 3600)                 # the card is open again: the normal interval
+            self.assertEqual(len(calls), 2)
+            calls.clear()
 
     def test_pr_changes_of_work_cards_go_to_the_journal(self):
         from kanban import journal

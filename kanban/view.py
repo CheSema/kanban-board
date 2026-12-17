@@ -9,8 +9,8 @@ from urllib.parse import urlsplit
 from kanban.live import LiveRegistry
 from kanban.model import PRIORITIES, REVIEW_STAGES, SIDE_STAGES, WORK_STAGES, row_of
 from kanban import config
-from kanban.backports import release_states
-from kanban.prstatus import (PRStatusCache, card_prs, failing_key, has_security_label, is_pr_url, pr_left, pr_ref, pr_state_label,
+from kanban.family import card_families
+from kanban.prstatus import (PRStatus, PRStatusCache, card_prs, failing_key, has_security_label, is_pr_url, pr_left, pr_ref, pr_state_label,
                              pr_status_rows, suggest, sync_pairs)
 from kanban.store import LoadResult
 
@@ -55,17 +55,48 @@ def _next_step(body: str) -> str:
     return ""
 
 
-def _backports(card, statuses: list, backports) -> tuple:
-    """(status rows, flat list for the card page) of the backports of the card's merged PRs, for a card
-    in the "backports" stage. One row per merged PR; a release is a part with a link to its PR; the
-    releases that are done are grouped at the end."""
-    if backports is None or card.stage != "backports":
+class _Nothing:
+    """A cache that knows nothing: for callers that have no sync or backport cache (tests, the TUI)."""
+
+    @staticmethod
+    def cached(url):
+        return None
+
+
+def _families(card, prs, backports, syncs) -> list:
+    """The PR families of the card (kanban/family.py), from what the caches hold and what the card links."""
+    return card_families(card, prs, syncs or _Nothing(), backports or _Nothing())
+
+
+def _pr_info(s) -> dict:
+    return {"state": s.state, "review": s.review, "checks": s.checks, "label": pr_state_label(s)}
+
+
+def _family_view(family: dict, prs) -> dict:
+    """A family for the page: the PR, its backports, and its sync PR with the backports of the sync PR."""
+    s = prs.cached(family["url"])
+    sync = family["sync"]
+    if sync is not None:
+        typed = prs.cached(sync["url"]) if sync["typed"] else None
+        info = _pr_info(typed or PRStatus(url=sync["url"], state=sync["state"], review="", checks=sync["checks"],
+                                          fetched=0.0))
+        sync = {"url": sync["url"], "pr": info, "backports": sync["backports"]}
+    return {"url": family["url"], "pr": None if s is None else _pr_info(s), "backports": family["backports"],
+            "sync": sync}
+
+
+def _backports(card, families: list) -> tuple:
+    """(status rows, flat list) of the backports of the card's PR families, for a card in the "backports"
+    stage. One row per PR that has backports (a PR, then its sync PR); a release is a part with a link to
+    its PR; the releases that are done are grouped at the end."""
+    if card.stage != "backports":
         return [], []
     found = []
-    for s in statuses:
-        prs = backports.cached(s.url) if s.kind == "pr" and s.state == "MERGED" else None
-        if prs:
-            found.append((s.url, release_states(prs)))
+    for family in families:
+        if family["backports"]:
+            found.append((family["url"], family["backports"]))
+        if family["sync"] is not None and family["sync"]["backports"]:
+            found.append((family["sync"]["url"], family["sync"]["backports"]))
     rows, items = [], []
     for origin, states in found:
         parts = []
@@ -170,7 +201,7 @@ def _backport_move(items: list):
     return None   # only CI runs, or the bot has not made a backport PR yet
 
 
-def my_move(card, statuses: list, backports=None):
+def my_move(card, statuses: list, families: list = ()):
     """The user's next action on the card, or None when the next action is not the user's."""
     if card.waiting_for or card.stage in SIDE_STAGES or card.stage in _NOT_MY_MOVE:
         return None
@@ -186,7 +217,7 @@ def my_move(card, statuses: list, backports=None):
     if card.stage == "new":
         return Move("Triage: set kind, priority and stage", TRIAGE)
     if card.stage == "backports":
-        items = _backports(card, statuses, backports)[1]
+        items = _backports(card, families)[1]
         if items:
             return _backport_move(items)   # the same facts as the card's Backports rows
     if card.stage in _WORK_ACTIVE:
@@ -283,8 +314,10 @@ def _ci_line(card, statuses: list):
 
 
 def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date, now: datetime,
-               refresh_cards: dict, security: bool = False, backports=None):
+               refresh_cards: dict, security: bool = False, backports=None, syncs=None):
     statuses = [s for s in (prs.cached(u) for u in card_prs(card)) if s is not None]
+    families = _families(card, prs, backports, syncs)
+    members = {u for f in families for u in f["members"]}   # the card's own links that a family shows
     sug = suggest(card, statuses)
     current, old = [], []
     for link in card.sessions:
@@ -305,6 +338,7 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         st = prs.cached(u) if is_pr_url(u) else None
         links.append({"url": u, "sync_of": pairs.get(u.rstrip("/")),
                       "related": not is_pr_url(u),   # not a PR that addresses the card: shown apart
+                      "member": u.rstrip("/") in members,   # a sync PR or a backport: shown inside its family
                       "pr": None if st is None else {"state": st.state, "review": st.review, "checks": st.checks,
                                                      "label": pr_state_label(st)}})
 
@@ -314,7 +348,7 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         add_link(u)
         for sync in synced.get(u.rstrip("/"), []):
             add_link(next(x for x in card.links if x.rstrip("/") == sync))
-    backport_rows, backport_items = _backports(card, statuses, backports)
+    backport_rows, backport_items = _backports(card, families)
     if sug is None and backport_items and all(x["tone"] == "done" for x in backport_items):
         sug = ("watch", "all backports merged or declined")
     return {
@@ -325,6 +359,7 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         "deferred_reason": card.deferred_reason, "resume_stage": card.resume_stage,
         "next_step": _next_step(card.body), "links": links,
         "status": _status_rows(card, statuses, waiting) + backport_rows, "backports": backport_items,
+        "families": [_family_view(f, prs) for f in families],
         "approved": card.stage in ("pr", "review", "merge-queue") and any(s.review == "APPROVED" for s in statuses),
         "in_queue": any(s.state == "OPEN" and s.in_queue for s in statuses),
         "suggestion": None if sug is None else {"stage": sug[0], "reason": sug[1]},
@@ -361,7 +396,7 @@ def _version(loaded, sessions, live_ids, prs) -> str:
 
 def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRStatusCache, filters: Filters,
           now: datetime, bad_lines: int = 0, refresh: dict = None, archived_sessions: frozenset = frozenset(),
-          intake: dict = None, backports=None) -> dict:
+          intake: dict = None, backports=None, syncs=None) -> dict:
     refresh_cards = (refresh or {}).get("cards", {})
     today = now.astimezone(timezone.utc).date()
     live_ids = set(registry.running_sessions())
@@ -386,7 +421,7 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
         key = (row_of(card.kind), card.stage)
         totals[key] = totals.get(key, 0) + 1
         move = my_move(card, [s for s in (prs.cached(u) for u in card.links if is_pr_url(u)) if s is not None],
-                       backports)
+                       _families(card, prs, backports, syncs))
         security = _is_security(card, prs, security_urls)
         flags[card.id] = security
         if move is not None and _matches(card, replace(filters, my_move=False), security=security):
@@ -408,7 +443,7 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
             out_cols.append({"stage": stage, "collapsed": stage == "deferred",
                              "count": f"{len(items)} / {total}" if filters.active else str(total),
                              "cards": [_card_view(c, m, sessions, live_ids, prs, today, now, refresh_cards,
-                                                  flags.get(c.id, False), backports)
+                                                  flags.get(c.id, False), backports, syncs)
                                        for c, m in items]})
         out_rows.append({"row": row, "columns": out_cols})
 
@@ -436,8 +471,9 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
         result["intake"] = {"time": intake.get("time"), "created": len(intake.get("created") or []),
                             "errors": list(intake.get("errors") or [])}
         result["version"] = hashlib.sha1((result["version"] + json.dumps(result["intake"])).encode()).hexdigest()
-    if backports is not None:
-        result["version"] = hashlib.sha1((result["version"] + json.dumps(backports.fingerprint())).encode()).hexdigest()
+    for cache in (backports, syncs):
+        if cache is not None:
+            result["version"] = hashlib.sha1((result["version"] + json.dumps(cache.fingerprint())).encode()).hexdigest()
     if refresh is not None:
         result["refresher"] = {k: v for k, v in refresh.items() if k != "cards"}
         h = hashlib.sha1(result["version"].encode())

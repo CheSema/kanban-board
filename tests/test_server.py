@@ -97,6 +97,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([o["id"] for o in found["others"]], ["b-related", "e-done"])
         self.assertEqual(ask("https://example.com/")["others"], [])
 
+    def test_card_for_finds_the_card_from_a_sync_pr_or_a_backport_of_its_pr(self):
+        import urllib.parse
+        from kanban.prstatus import PRStatus
+        pub, sync = "https://github.com/example-org/app/pull/100", "https://github.com/example-org/app-private/pull/50"
+        backport = "https://github.com/example-org/app-private/pull/61"
+        self.app.prs._entries[pub] = PRStatus(url=pub, state="MERGED", review="", checks="pass", fetched=0.0, head_ref="fix")
+        self.app.syncs._entries = {pub: {"fetched": 0.0, "pr": {"url": sync, "number": 50, "state": "MERGED",
+                                                                 "checks": "pass", "total": 1, "pending": 0, "failed": 0}}}
+        self.app.backports._entries = {sync: {"fetched": 0.0, "prs": [
+            {"url": backport, "number": 61, "kind": "backport", "release": "26.12", "state": "OPEN", "checks": "pass",
+             "total": 1, "pending": 0, "failed": 0}]}}
+        self.app.store.save(make_card(id="family-card", links=[pub]), None)          # only the PR is on the card
+        self.app.store.save(make_card(id="typed-card", links=[backport]), None)      # this one names the backport itself
+        ask = lambda url: json.loads(self.get("/api/card-for?url=" + urllib.parse.quote(url, safe=""))[1])
+        self.assertEqual((ask(sync + "/files")["card"]["id"], ask(sync)["can_create"]), ("family-card", False))
+        found = ask(backport)
+        self.assertEqual((found["card"]["id"], [o["id"] for o in found["others"]]), ("typed-card", ["family-card"]))
+
     def test_the_board_extension_may_act_and_another_extension_may_not(self):
         from kanban.config import EXTENSION_ID
         ok, _ = self.post({"action": "wait", "card": "test-card", "text": "CI"}, token=self.token,

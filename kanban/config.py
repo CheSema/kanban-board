@@ -98,6 +98,15 @@ class Config:
     def label_format(self, repo: str) -> str:
         return self.rule(repo).label or ("#{n}" if repo == self.default_repo else repo.split("/")[-1] + "#{n}")
 
+    def sync_branch(self, number: str) -> Optional[str]:
+        """The head branch of the sync PR that carries PR `number` of default_repo, from sync_head; None
+        when the pattern does not give one branch name (then the board cannot look a sync PR up)."""
+        pattern = self.sync_head.removeprefix("^").removesuffix("$")
+        if pattern.count(r"(\d+)") != 1:
+            return None
+        branch = re.sub(r"\\([./\-_])", r"\1", pattern.replace(r"(\d+)", str(number)))
+        return branch if re.fullmatch(r"[\w./-]+", branch) and re.match(self.sync_head, branch) else None
+
     def ref(self, url: str) -> str:
         """The short reference of a GitHub PR or issue URL, for example "#7" or "private#7"."""
         m = _PR_OR_ISSUE.match(url)

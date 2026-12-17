@@ -440,11 +440,34 @@ function cardLink(l) {
     : h("span", { title: "not a web link" }, l.url);
 }
 
-// The top row: the source and the PRs that address it.
+// The backports of one PR as one small mark: how many are done, coloured by the worst state.
+function backportsMark(states) {
+  if (!states.length) return null;
+  const done = states.filter(b => b.tone === "done").length;
+  const tone = states.some(b => b.tone === "todo") ? "todo" : (done < states.length ? "wait" : "done");
+  return h("span", { class: `bp-mark st-part ${tone}`, title: states.map(b => `${b.release}: ${b.text}`).join("\n") },
+    `bp ${done}/${states.length}`);
+}
+
+// A PR family on a board card: the PR, then its backports, its sync PR and the backports of the sync PR.
+function familyLinks(card, f) {
+  const own = card.links.find(l => l.url.replace(/\/$/, "") === f.url) || { url: f.url, pr: f.pr };
+  const out = [cardLink({ ...own, sync_of: null }), backportsMark(f.backports)];
+  if (f.sync) {
+    out.push(cardLink({ url: f.sync.url, pr: f.sync.pr, sync_of: f.url }), backportsMark(f.sync.backports));
+  }
+  return h("span", { class: "family" }, out);
+}
+
+// The top row: the source and the PRs that address it, each with its family.
 function cardLinks(card) {
   const source = sourceLink(card);
-  const links = card.links.filter(l => l.url !== card.source && !l.related).map(cardLink);
-  return source || links.length ? h("div", { class: "links" }, source, links) : null;
+  const families = (card.families || []).filter(f => f.url !== card.source).map(f => familyLinks(card, f));
+  // A review card has no families: its PR links stay a plain list.
+  const inFamily = new Set((card.families || []).map(f => f.url));
+  const links = card.links.filter(l => l.url !== card.source && !l.related && !l.member && !inFamily.has(l.url.replace(/\/$/, "")))
+    .map(cardLink);
+  return source || families.length || links.length ? h("div", { class: "links" }, source, families, links) : null;
 }
 
 // Everything else the card links (issues, CI reports): a small row at the bottom.
