@@ -23,7 +23,8 @@ from kanban.store import CARD_ID_RE, ConflictError
 from kanban.view import Filters
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-STATIC = {"app.js": "text/javascript; charset=utf-8", "card.js": "text/javascript; charset=utf-8",
+STATIC = {"common.js": "text/javascript; charset=utf-8", "board.js": "text/javascript; charset=utf-8",
+          "card.js": "text/javascript; charset=utf-8",
           "style.css": "text/css; charset=utf-8", "icon.svg": "image/svg+xml",
           "nothing.js": "text/javascript; charset=utf-8"}
 MAX_BODY = 1 << 20

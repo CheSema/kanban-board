@@ -25,7 +25,7 @@ class ServerTest(unittest.TestCase):
         web = self.paths.board_home / "web"
         web.mkdir(parents=True)
         (web / "index.html").write_text('<meta name="board-token" content="{{TOKEN}}">', encoding="utf-8")
-        (web / "app.js").write_text("// js", encoding="utf-8")
+        (web / "common.js").write_text("// js", encoding="utf-8")
         (web / "card.html").write_text('<meta name="board-token" content="{{TOKEN}}"><title>card</title>', encoding="utf-8")
         self.app = App(self.paths, launcher=FakeLauncher(), run_gh=lambda a: "{}")
         self.app.store.save(make_card(), None)
@@ -370,7 +370,7 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 404)
 
     def test_static_only_whitelisted(self):
-        self.assertEqual(self.get("/static/app.js")[0], 200)
+        self.assertEqual(self.get("/static/common.js")[0], 200)
         for path in ("/static/../kanban/app.py", "/static/index.html", "/nothing"):
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 self.get(path)
@@ -426,7 +426,7 @@ class ServerTest(unittest.TestCase):
 
     def test_foreign_host_header_403(self):
         import http.client
-        for path in ("/", "/api/board", "/api/version", "/static/app.js"):
+        for path in ("/", "/api/board", "/api/version", "/static/common.js"):
             conn = http.client.HTTPConnection("127.0.0.1", self.port)
             conn.request("GET", path, headers={"Host": f"evil.example:{self.port}"})
             resp = conn.getresponse()

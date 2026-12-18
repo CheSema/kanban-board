@@ -1,6 +1,6 @@
 "use strict";
 // The card page: one card on a full page, at /card/<id> (user, 2026-12-14).
-// It uses the helpers of app.js (h, act, cardAct, findCard, moveCard, summaryBlock, ...).
+// It uses the helpers of common.js (h, act, cardAct, findCard, moveCard, summaryBlock, ...).
 // Each section saves on its own; a poll does not rebuild the page while a section is being edited.
 
 const CARD_ID = decodeURIComponent(location.pathname.slice("/card/".length));
