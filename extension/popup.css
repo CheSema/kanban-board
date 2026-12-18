@@ -18,6 +18,19 @@ header a { font-weight: 700; color: var(--fg); text-decoration: none; }
 .off { color: var(--muted); }
 .todo { color: var(--red); } .wait { color: var(--amber); } .done { color: var(--green); }
 .next { font-weight: 600; }
+.sessions { margin: -2px 0 8px; }
+.sess { display: flex; gap: 6px; align-items: center; padding: 1px 0; }
+.sess a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.sess a:hover { text-decoration: underline; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+.dot.live, .dot.idle { background: var(--green); }
+.dot.working { background: var(--accent); }
+.dot.waits { background: var(--amber); }
+.state { font-size: 11px; white-space: nowrap; }
+.state.working { color: var(--accent); }
+.state.waits { color: var(--amber); font-weight: 600; }
+button.close { border: 0; background: none; color: var(--muted); padding: 0 3px; line-height: 1; cursor: pointer; }
+button.close:hover { color: var(--red); }
 .buttons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 button, select { font: inherit; padding: 2px 8px; }
 button.suggest { color: var(--accent); }

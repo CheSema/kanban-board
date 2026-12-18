@@ -60,7 +60,8 @@ For a page with a card the popup shows:
 - "Looked", on a review that says "look again": the user saw the answers; the card waits for the next answer or push (see `prs.md`).
 - "Open card": the card page. A tab that shows it already comes to the front.
 - "Refresh": a new summary run.
-- "Open session", or "New session" when the card has no session to open.
+- The current sessions of the card, one line each: what the session does (`working`, `waits for you`), its role, and "×" for a session in the background. The role opens the session in the terminal; "×" closes it (see "Background sessions" in `iterm.md`).
+- "Open session", or "New session" when the card has no session to open. A review card that starts its new session with the review prompt also has "Empty session", which starts a session that waits for the user.
 - A list of stages that moves the card, and the suggested stage when the board has one.
 - The summary, folded.
 - "Also on": the other cards that have the page.
@@ -68,7 +69,7 @@ For a page with a card the popup shows:
 For a page without a card that the board can make a card from, the popup shows "Create card". The board reads the page and fills in the title, the kind and the priority.
 For any other page the popup shows the "My move" list.
 
-The popup uses the same actions as the web page (`POST /api/action`): `refresh`, `move`, `new {source}`, `open`, `start`.
+The popup uses the same actions as the web page (`POST /api/action`): `refresh`, `move`, `new {source}`, `open`, `start`, `close`.
 `blocked` and `deferred` are not in the list of stages: they need a reason or a date, which the card page asks for.
 
 ### Security
@@ -89,6 +90,7 @@ The popup uses the same actions as the web page (`POST /api/action`): `refresh`,
 - 2026-12-16: `blocked` and `deferred` are not in the stage list of the popup.
 - 2026-12-16: Several cards for one page are ranked. The user: "source wins in search". Before, the last card that the board read won.
 - 2026-12-17: The lookup also finds a card from the page of a sync PR or a backport of one of its PRs. Such a match ranks after a source and after a typed link.
+- 2026-12-18: The popup shows the sessions with their states, closes a background session, and has "Empty session". The user: "chrome extension also need this", after the card page got them.
 
 ## Limits
 

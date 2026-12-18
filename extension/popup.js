@@ -84,9 +84,30 @@ function statusRows(data) {
   return h("div", { class: "rows" }, rows);
 }
 
+// The current sessions of the card: what each does now. The name opens the session in the terminal;
+// "×" closes a session that runs in the background (it stops, and "Open" continues its conversation).
+const SESSION_WORD = { working: "working", waits: "waits for you" };
+function sessionRows(card) {
+  const list = (card.sessions || []).filter(s => !s.expired);
+  if (!list.length) return null;
+  const close = s => {
+    if (s.state === "working" && !confirm("This session works now. Close it and stop its work?")) return;
+    run("Session closed: its conversation is kept", "close", { session_id: s.id });
+  };
+  return h("div", { class: "sessions" }, list.map(s => h("div", { class: "sess" },
+    h("span", { class: "dot " + (s.state || (s.live ? "live" : "")) }),
+    h("a", { title: "Open this session in the terminal",
+             onclick: () => run("Session opened", "open", { session_id: s.id }).then(closeIfDone) },
+      s.role || s.title || s.id.slice(0, 8)),
+    SESSION_WORD[s.state] ? h("span", { class: "state " + s.state }, SESSION_WORD[s.state]) : null,
+    s.closable ? h("button", { class: "close", title: "Close this session: it stops and frees its memory. The conversation is kept.",
+                               onclick: () => close(s) }, "×") : null)));
+}
+
 function cardView(data) {
   const card = data.card;
   const live = (card.sessions || []).find(s => !s.expired);
+  const start = (text, empty) => run(text, "start", { card: card.id, mtime_ns: card.mtime_ns, empty }).then(closeIfDone);
   const stages = data.stages.filter(s => !NOT_OFFERED.has(s));
   const move = h("select", { title: "Move the card to another stage",
     onchange: e => run(`Moved to ${e.target.value}`, "move", { card: card.id, mtime_ns: card.mtime_ns, stage: e.target.value }) },
@@ -101,6 +122,7 @@ function cardView(data) {
       data.move ? h("span", { class: "badge todo" }, "my move") : null),
     h("div", { class: "title" }, card.title),
     statusRows(data),
+    sessionRows(card),
     h("div", { class: "buttons" },
       // A review you posted whose author answered: "Looked" says you saw it and have nothing to add now.
       card.look_again ? h("button", { class: "suggest", title: `You saw it: ${card.look_again}. The card stops asking until the author answers again or pushes.`,
@@ -110,7 +132,11 @@ function cardView(data) {
         onclick: () => run("Refresh requested", "refresh", { card: card.id }) }, "Refresh"),
       // The session comes up in the terminal: the popup has nothing more to show, so it closes.
       live ? h("button", { title: live.title || "", onclick: () => run("Session opened", "open", { session_id: live.id }).then(closeIfDone) }, "Open session")
-           : h("button", { onclick: () => run("Session started", "start", { card: card.id, mtime_ns: card.mtime_ns }).then(closeIfDone) }, "New session"),
+           : h("button", { title: card.first_prompt ? "A new session that starts the review at once" : "A new session for this card",
+                           onclick: () => start("Session started", false) }, "New session"),
+      // A review card: its new session starts with the review prompt. "Empty session" starts one that waits.
+      !live && card.first_prompt ? h("button", { title: "A new session without the review prompt: it waits for your first prompt",
+                                                 onclick: () => start("Empty session started", true) }, "Empty session") : null,
       move,
       sug ? h("button", { class: "suggest", title: sug.reason,
         onclick: () => run(`Moved to ${sug.stage}`, "move", { card: card.id, mtime_ns: card.mtime_ns, stage: sug.stage }) },
