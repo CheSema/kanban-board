@@ -394,9 +394,11 @@ class ViewTest(unittest.TestCase):
                          summary="#1 is open.\nLater: follow-up PR.",
                          summary_updated="2026-12-14T11:00:00Z", summary_by="refresher")
         c = self.column(self.build([card]), "work", "pr")["cards"][0]
-        self.assertEqual([(r["label"], [(p["text"], p["tone"]) for p in r["parts"]]) for r in c["status"]], [
-            ("CI", [("2 failed, not judged", "todo")]), ("Review", [("1 bot thread to answer", "todo")]),
-            ("Waiting", [("1 d · CI re-run", "wait")])])
+        # One track for the PR: its steps in order, each with whose move it is.
+        self.assertEqual([(r["label"], [(p["pr"], p["text"], p["tone"]) for p in r["parts"]]) for r in c["status"]], [
+            ("#1", [("CI", "2 failed, not judged", "todo"), ("Bot", "1 to answer", "todo"), ("Human", "no reviewer yet", "wait")]),
+            ("Waiting", [("", "1 d · CI re-run", "wait")])])
+        self.assertEqual(c["status"][0]["url"], pr)
         self.assertEqual(c["next_step"], "Re-run the 2 failed jobs")
         self.assertEqual([(l["url"], l["related"]) for l in c["links"]], [(issue, True), (pr, False), (report, True)])
         plain = make_card(id="plain", stage="blocked", resume_stage="code", blocked_by="the 26.8 release",
@@ -439,7 +441,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual([(x["release"], x["tone"]) for x in f["sync"]["backports"]], [("26.12", "wait")])   # under the sync PR
         # The sync PR that somebody typed on the card is part of the family: the page does not list it twice.
         self.assertEqual([(l["url"], l["member"]) for l in card["links"]], [(pub, False), (priv, True)])
-        self.assertEqual([r["label"] for r in card["status"]], [])       # the Backports rows are for the backports stage
+        self.assertEqual([r["label"] for r in card["status"]], ["#100"])   # one track for the PR, with all of its family
 
     def test_a_family_takes_the_sync_pr_that_the_board_found(self):
         from kanban.family import SyncCache
@@ -463,6 +465,32 @@ class ViewTest(unittest.TestCase):
         r = self.column(view.build(review, {}, self.reg, self.prs, view.Filters(), NOW, syncs=syncs), "review", "to-review")["cards"][0]
         self.assertEqual(r["families"], [])
 
+    def test_a_move_that_only_the_track_knows_decides_between_pr_and_review(self):
+        from kanban.family import SyncCache
+        from kanban.prstatus import PRStatus
+        pub, priv = "https://github.com/example-org/app/pull/100", "https://github.com/example-org/app-private/pull/50"
+        ready = dict(url=pub, state="OPEN", review="APPROVED", checks="pass", fetched=0.0, head_ref="fix", bot_threads=0,
+                     human_threads=0, bot_answered=0, human_answered=0, open_threads=0, bot_review="approved")
+
+        def card(stage, syncs=None, **status):
+            self.prs._entries[pub] = PRStatus(**dict(ready, **status))
+            loaded = LoadResult(cards=[(make_card(stage=stage, links=[pub]), 1)], errors=[])
+            board = view.build(loaded, {}, self.reg, self.prs, view.Filters(), NOW, syncs=syncs)
+            return self.column(board, "work", stage)["cards"][0], board
+        # Approved and green: the merge is the user's move, so the card belongs in pr.
+        self.assertIsNone(card("pr")[0]["suggestion"])
+        self.assertEqual(card("review")[0]["suggestion"], {"stage": "pr", "reason": "#100: Merge ready: add it to the merge queue"})
+        # A sync PR that the board found, with a red CI: nobody else fixes it.
+        syncs = SyncCache(self.paths, run_gh=lambda a: "[]")
+        syncs._entries = {pub: {"fetched": 0.0, "pr": {"url": priv, "number": 50, "state": "OPEN", "checks": "fail",
+                                                       "total": 9, "pending": 0, "failed": 2}}}
+        waiting = dict(review="", bot_review="approved")                  # nothing left on the PR itself
+        self.assertEqual(card("review", syncs, **waiting)[0]["suggestion"], {"stage": "pr", "reason": "#100: Sync 2 failed"})
+        in_pr, board = card("pr", syncs, **waiting)
+        self.assertIsNone(in_pr["suggestion"])
+        self.assertEqual([m["action"] for m in board["my_move"]], ["Fix the CI of the sync PR private#50"])
+        self.assertEqual(card("pr", **waiting)[0]["suggestion"], {"stage": "review", "reason": "nothing left for you"})
+
     def test_backports_row_per_merged_pr_with_one_state_per_release(self):
         card, b = self.backport_board(lambda pub, priv: {
             pub: [(201, "backport", "26.12", dict(checks="fail", failed=2, total=9)), (202, "cherrypick", "26.11", {}),
@@ -472,10 +500,11 @@ class ViewTest(unittest.TestCase):
         rows = [(r["label"], [(p["pr"], p["text"], p["tone"], p["url"].rsplit("/", 1)[-1]) for p in r["parts"]])
                 for r in card["status"]]
         self.assertEqual(rows, [
-            ("Backports", [("", "#100:", "", ""), ("26.12", "2 failed", "todo", "201"),
-                           ("26.11", "resolve conflicts", "todo", "202"), ("26.3", "merged", "done", ""),
-                           ("26.9, 26.8", "declined", "done", "")]),
-            ("Backports", [("", "private#50:", "", ""), ("26.12", "CI running, 1 of 4 left", "wait", "301")])])
+            ("#100", [("", "merged", "done", ""),
+                      ("Backports", "26.12 2 failed", "todo", "201"), ("", "26.11 resolve conflicts", "todo", "202"),
+                      ("", "26.3 merged", "done", ""), ("", "26.9, 26.8 declined", "done", ""),
+                      ("Sync", "merged", "done", "50"),
+                      ("Sync backports", "26.12 CI running, 1 of 4 left", "wait", "301")])])
         self.assertEqual([(x["origin"].rsplit("/", 1)[-1], x["release"], x["text"]) for x in card["backports"]][:2],
                          [("100", "26.12", "2 failed"), ("100", "26.11", "resolve conflicts")])
         self.assertIsNone(card["suggestion"])
@@ -505,9 +534,12 @@ class ViewTest(unittest.TestCase):
                                         (203, "cherrypick", "26.9", dict(state="CLOSED"))]}
         card, _ = self.backport_board(done)
         self.assertEqual(card["suggestion"], {"stage": "watch", "reason": "all backports merged or declined"})
-        self.assertEqual([(p["pr"], p["text"]) for p in card["status"][0]["parts"]], [("26.3", "merged"), ("26.9", "declined")])
+        track = [(p["pr"], p["text"]) for p in card["status"][0]["parts"]]
+        self.assertEqual(track, [("", "merged"), ("Backports", "26.3 merged"), ("", "26.9 declined"), ("Sync", "merged")])
         card, _ = self.backport_board(done, stage="watch")
-        self.assertEqual((card["status"], card["backports"]), ([], []))
+        # The track of a PR shows in every stage; the moves and the suggestion of the backports stage do not.
+        self.assertEqual(([(p["pr"], p["text"]) for p in card["status"][0]["parts"]], card["backports"], card["suggestion"]),
+                         (track, [], None))
 
     def test_board_gives_the_page_the_repository_references(self):
         from tests.helpers import TEST_CONFIG

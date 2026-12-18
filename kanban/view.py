@@ -10,6 +10,7 @@ from kanban.live import LiveRegistry
 from kanban.model import PRIORITIES, REVIEW_STAGES, SIDE_STAGES, WORK_STAGES, row_of
 from kanban import config
 from kanban.family import card_families
+from kanban.track import card_tracks
 from kanban.prstatus import (PRStatus, PRStatusCache, card_prs, failing_key, has_security_label, is_pr_url, pr_left, pr_ref, pr_state_label,
                              pr_status_rows, suggest, sync_pairs)
 from kanban.store import LoadResult
@@ -113,13 +114,20 @@ def _backports(card, families: list) -> tuple:
     return rows, items
 
 
-def _status_rows(card, statuses: list, waiting) -> list:
-    """The card's status block: what blocks it, CI and review of its PRs, what it waits for."""
+def _tracks(card, statuses: list, families: list) -> list:
+    """One track for each PR family of the card (kanban/track.py)."""
+    return card_tracks(card, families, {s.url: s for s in statuses})
+
+
+def _status_rows(card, statuses: list, waiting, tracks: list = ()) -> list:
+    """The card's status block: what blocks it, one track for each of its PRs (CI, the review bot, the
+    reviewers, the merge, the sync PR, the backports), what it waits for. A review card shows the CI and
+    the merge queue of the PR it is about."""
     rows = []
     if card.blocked_by:
         rows.append({"label": "Blocked", "parts": [{"pr": "", "text": card.blocked_by, "tone": "todo", "title": ""}]})
     if row_of(card.kind) == "work":
-        rows += pr_status_rows(card, statuses)
+        rows += tracks
     else:
         ci = _ci_line(card, statuses)   # a review card's PR is someone else's: only its CI state
         if ci:
@@ -234,6 +242,11 @@ def my_move(card, statuses: list, families: list = ()):
     changes = [s for s in open_prs if s.review == "CHANGES_REQUESTED" and not s.changes_by]   # reviewers not read yet
     if changes:
         commands.append(f"Address the requested changes on {_refs(s.url for s in changes)}")
+    typed = {s.url for s in statuses}
+    for family in families:   # a sync PR that the board found: nobody reviews it, its CI is the user's to fix
+        sync = family["sync"]
+        if sync is not None and sync["url"] not in typed and sync["state"] == "OPEN" and sync["checks"] == "fail":
+            commands.append(f"Fix the CI of the sync PR {pr_ref(sync['url'])}")
     if commands:
         more = f" (and {len(commands) - 1} more)" if len(commands) > 1 else ""
         return Move(commands[0] + more, FINISH_PR)
@@ -244,6 +257,23 @@ def my_move(card, statuses: list, families: list = ()):
                         for s in open_prs):
         return Move(f"Merge {_refs(s.url for s in open_prs)}, or open its sync PR", FINISH_PR)
     return None   # waits for reviewers: approval, or open discussions they must resolve
+
+
+def _with_tracks(card, sug, tracks: list):
+    """The stage suggestion with what only the tracks know (a ready merge, the CI of a sync PR that the
+    board found): a card in "review" with a move of the user goes to "pr", and a card in "pr" with such a
+    move does not go to "review"."""
+    if row_of(card.kind) != "work" or card.stage not in ("pr", "review"):
+        return sug
+    mine = next(((t, p) for t in tracks if t["phase"] == "pr" for p in t["parts"] if p["tone"] == "todo"), None)
+    if mine is None:
+        return sug
+    if card.stage == "pr":
+        return None if sug is not None and sug[0] == "review" else sug
+    if sug is None:
+        track, part = mine
+        return ("pr", f"{track['label']}: {(part['pr'] + ' ' if part['pr'] else '')}{part['text']}")
+    return sug
 
 
 def _card_urls(card) -> list:
@@ -348,9 +378,11 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         add_link(u)
         for sync in synced.get(u.rstrip("/"), []):
             add_link(next(x for x in card.links if x.rstrip("/") == sync))
-    backport_rows, backport_items = _backports(card, families)
+    backport_items = _backports(card, families)[1]   # the rows themselves are in the tracks now
     if sug is None and backport_items and all(x["tone"] == "done" for x in backport_items):
         sug = ("watch", "all backports merged or declined")
+    tracks = _tracks(card, statuses, families)
+    sug = _with_tracks(card, sug, tracks)
     return {
         "id": card.id, "title": card.title, "kind": card.kind, "priority": card.priority, "stage": card.stage,
         "mtime_ns": str(mtime), "deadline": card.deadline,  # string: above 2**53, JS would round it
@@ -358,7 +390,7 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         "waiting": waiting, "blocked_by": card.blocked_by, "deferred_until": card.deferred_until,
         "deferred_reason": card.deferred_reason, "resume_stage": card.resume_stage,
         "next_step": _next_step(card.body), "links": links,
-        "status": _status_rows(card, statuses, waiting) + backport_rows, "backports": backport_items,
+        "status": _status_rows(card, statuses, waiting, tracks), "backports": backport_items,
         "families": [_family_view(f, prs) for f in families],
         "approved": card.stage in ("pr", "review", "merge-queue") and any(s.review == "APPROVED" for s in statuses),
         "in_queue": any(s.state == "OPEN" and s.in_queue for s in statuses),
