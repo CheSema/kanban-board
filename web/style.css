@@ -27,6 +27,10 @@ button.primary:hover { filter: brightness(1.1); }
         background: var(--fg); color: var(--bg); white-space: pre-line; pointer-events: none; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); }
 #refresher.paused { color: var(--amber); }
 .col-refresh { font-size: 11px; padding: 0 5px; line-height: 1.4; color: var(--muted); }
+.report-compact { font-size: 13px; line-height: 1.55; margin: 10px 0; }
+.report-compact a { color: var(--accent); }
+.rp-label { font-weight: 600; margin-top: 6px; }
+.rp-note { color: var(--muted); }
 .summary-controls { justify-content: flex-start; align-items: center; margin: 0 0 8px; }
 .summary-state { color: var(--muted); font-size: 12px; margin-left: 8px; }
 button:hover { border-color: var(--accent); }

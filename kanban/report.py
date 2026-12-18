@@ -163,17 +163,30 @@ def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optio
     """The weekly update for since..until: {"since", "until", "lines"}. A line is {"kind": "note", "label"
     or "item", "parts": [{"text", "url" (may be absent)}]}. `prs` gives the state and the title of a PR
     (PRStatusCache); a PR without a title there takes the title of its card."""
-    entries = journal.read(paths, _utc(since, tz), _utc(until + timedelta(days=1), tz))
+    first, end = _utc(since, tz), _utc(until + timedelta(days=1), tz)
+    entries = journal.read(paths, first, end)
     by_card = {}
     for e in entries:
         by_card.setdefault(e["card"], []).append(e)
     cards = {card_id: _card(store, card_id) for card_id in _own_cards(by_card)}
     cards = {card_id: card for card_id, card in cards.items() if card is not None}
+
+    def merged_in_period(url: str, noticed: set) -> bool:
+        # GitHub's own date when the board has it; else the day the board noticed the merge.
+        s = prs.cached(url)
+        return first <= s.merged_at < end if s is not None and s.merged_at else url in noticed
+
+    # Also a card that nobody touched in the period, when one of its PRs merged in it.
+    for card, _ in store.load_all().cards:
+        if card.id not in cards and row_of(card.kind) == "work" and any(
+                merged_in_period(f["url"], set()) for f in families_of(card, prs, None, None)):
+            cards[card.id] = card
     order = sorted(cards, key=lambda cid: (PRIORITIES.index(cards[cid].priority), cards[cid].title.lower()))
     link = lambda url: {"text": pr_ref(url), "url": url}
     merged, ongoing, duty, other, reviews = [], [], [], [], []
+    seen = set()   # a PR on two cards is one line
     for card_id in order:
-        card, events = cards[card_id], [(e["by"], ev) for e in by_card[card_id] for ev in e["events"]]
+        card, events = cards[card_id], [(e["by"], ev) for e in by_card.get(card_id, []) for ev in e["events"]]
         if row_of(card.kind) == "review":
             pr = card.source or next((u for u in card.links if "/pull/" in u), None)
             if pr and any(by in OWN and ev["what"] == "stage" and ev["to"] == "posted" for by, ev in events):
@@ -186,13 +199,16 @@ def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optio
             url = family["url"]
             s = prs.cached(url)
             head = [{"text": f"• {s.title if s is not None and s.title else card.title}: "}, link(url), *ref]
-            if url in merged_now:
-                merged.append(head)
+            if merged_in_period(url, merged_now):
+                group, line = merged, head
             elif s is not None and s.state == "OPEN":
-                ongoing.append(head + [{"text": f" — {_pr_state(s)}"}])
+                group, line = ongoing, head + [{"text": f" — {_pr_state(s)}"}]
             else:
                 continue
             listed = True
+            if url not in seen:
+                seen.add(url)
+                group.append(line)
         if listed or card.stage in QUIET_STAGES or not any(by in OWN for by, _ in events):
             continue
         if card.kind in ("escalation", "incident") and card.source:

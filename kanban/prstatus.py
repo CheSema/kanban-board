@@ -70,6 +70,7 @@ class PRStatus:
     my_answered: Optional[int] = None
     my_latest: str = ""                   # the time of the newest answer in the user's unresolved threads
     title: str = ""                       # the title on GitHub, for the work report
+    merged_at: str = ""                   # when a PR merged (ISO, UTC), for the work report
     labels: list = field(default_factory=list)   # PR labels, lower case
 
 
@@ -215,7 +216,7 @@ class PRStatusCache:
             return PRStatus(url=url, state=data.get("state", ""), review="", checks="", fetched=now,
                             comments=len(data.get("comments") or []), kind="issue", title=data.get("title") or "")
         data = json.loads(self.run_gh(["pr", "view", url, "--json",
-                                       "state,title,reviewDecision,statusCheckRollup,headRefOid,headRefName,"
+                                       "state,title,mergedAt,reviewDecision,statusCheckRollup,headRefOid,headRefName,"
                                        "comments,reviews,labels"]))
         threads = {}   # closed or merged, or not asked for: no review state to read
         if data.get("state") == "OPEN" and url in threads_for:
@@ -231,6 +232,7 @@ class PRStatusCache:
                         reviews=len(data.get("reviews") or []), checks_total=total,
                         checks_pending=pending, checks_failed=failed,
                         head_ref=data.get("headRefName") or "", title=data.get("title") or "",
+                        merged_at=data.get("mergedAt") or "",
                         labels=[(l.get("name") or "").lower() for l in data.get("labels") or []],
                         **threads)
 

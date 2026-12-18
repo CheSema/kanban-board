@@ -155,6 +155,18 @@ Reviews: [#21](https://github.com/example-org/app/pull/21), [private#23](https:/
         self.assertEqual(text.splitlines()[:2], ["For 2 weeks:", "Ongoing:"])
         self.assertEqual(report.to_text(self.compact(date(2026, 11, 2), date(2026, 11, 8))), "No recorded work in this period.\n")
 
+    def test_a_pr_on_two_cards_is_listed_once_and_a_merge_counts_by_its_date_on_github(self):
+        shared = self.pr(7, "MERGED", "One fix for two issues", merged_at="2026-12-16T08:00:00Z")
+        late = self.pr(8, "MERGED", "Merged at the end of Sunday", merged_at="2026-12-20T22:30:00Z")   # 23:30 local
+        before = self.pr(9, "MERGED", "Merged the week before", merged_at="2026-12-13T22:30:00Z")      # Sunday 23:30 local
+        self.card("a", title="First issue", stage="watch", priority="P0", links=[shared])
+        self.card("b", title="Second issue", stage="watch", priority="P1", links=[shared, late, before])
+        # A card that nobody touched this week: its PR merged, and the board saw no change (it was read after).
+        self.card("c", title="Quiet card", stage="done", priority="P2", at="2026-12-01T10:00:00Z",
+                  links=[self.pr(10, "MERGED", "A fix that the board saw only merged", merged_at="2026-12-15T12:00:00Z")])
+        self.assertEqual(report.to_text(self.compact()), "Merged:\n• One fix for two issues: #7\n"
+                         "• Merged at the end of Sunday: #8\n• A fix that the board saw only merged: #10\n")
+
     def test_an_archived_card_keeps_its_merged_pr_in_the_report(self):
         url = self.pr(7, "MERGED", "The fix")
         self.card("z", title="Done thing", stage="done", links=[url])

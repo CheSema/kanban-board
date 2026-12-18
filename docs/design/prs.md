@@ -148,9 +148,14 @@ A review card in `posted` or `merge-queue` shows a row "Review":
 | "look again: the author answered N of your threads" | todo | Somebody answered threads of the user. |
 | "look again: the author pushed after your review" | todo | The user did not approve, still has open threads, and the PR has a new commit. |
 | "you approved" | done | The latest review of the user is an approval. |
+| "you looked; waits for the next answer or push" | wait | The user marked the answers as seen ("Looked"), and nothing came after that. |
 | "posted; the author's turn" | wait | All other cases. |
 
 "Look again" is a move of the user. It is in "My move" also when the card has a waiting flag: the wait is over.
+
+"Looked" ends it without a reply on GitHub: the button on the card page, or `board looked <card>`.
+The board stores on the card what the user saw (`looked`): the head commit of the PR, the time of the newest answer in the threads of the user, and the count of answered threads (`look_key` in `kanban/moves.py`).
+"Look again" comes back when one of the three changes: a new answer or a new push.
 For a card in `posted` the board suggests the stage `reviewing`.
 
 ### The CI verdict
@@ -224,6 +229,8 @@ merged, closed, reopened, approved, changes requested, entered the merge queue. 
 - 2026-12-18: The stage rules stay, and the tracks add what only they know: a ready merge, and the red CI of a sync PR that the board found.
 - 2026-12-18: The board reads the verdict of the review bots and the threads that the author answered, with the same GraphQL call for each open PR as before.
 - 2026-12-18: A posted review is the user's move again when the author answers or pushes. "Look again" wins over the waiting flag of a posted review, because the wait is over.
+
+- 2026-12-18: "Looked" was added (user: "how I do give a hint that I looked"). Before, "look again" stayed until the user replied or resolved the thread on GitHub.
 
 ## Limits
 

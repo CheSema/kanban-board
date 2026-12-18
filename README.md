@@ -81,7 +81,7 @@ My move: the list at the top shows the cards whose next action is yours, each wi
 
 Tracks: a work card shows one line for each PR with its steps (CI, Bot, Human, Merge, Sync, Backports).
 Each step has the colour of whose move it is: red yours, amber somebody else's, green done, grey not started.
-A review card that you posted says "look again" when the author answered or pushed.
+A review card that you posted says "look again" when the author answered or pushed. "Looked" on its page ends that until the next answer or push.
 
 PR families: link only the PR on a card.
 The board finds its sync PR and the backports of both on GitHub. The card page shows them as a tree.
@@ -104,7 +104,8 @@ Each section saves on its own.
 
 - `board archive <card> "<outcome>"` takes a `done` card off the board. The card file moves to `archive/`, and a dated line with the outcome goes to `archive.md` of the brain.
 - `board show` still prints an archived card. `board list --archived` lists archived cards. A new card cannot take an archived ID.
-- `board report` prints what you worked on this week, as Markdown.
+- `board report` prints the weekly update: one line per PR that merged or is open, and your reviews. `--details` prints one section per card.
+- `board looked <card>` says that you saw the answers on a review you posted; the card waits for the next answer or push.
 
 ### Terminal board
 

@@ -288,7 +288,40 @@ function cardPicker(onPick) {
 // ---------- report ----------
 
 // The work report of a period (default: this week from Monday), as Markdown to copy.
-async function showReport(since, until) {
+function isoDay(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+// The periods of the report: this week from Monday; the week before; both.
+function reportPeriod(which) {
+  const today = new Date();
+  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7);
+  const back = days => new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - days);
+  if (which === "last") return [isoDay(back(7)), isoDay(back(1))];
+  if (which === "two") return [isoDay(back(7)), isoDay(today)];
+  return [isoDay(monday), isoDay(today)];
+}
+
+const escapeHtml = text => text.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// The report as rich text for a paste into Slack: the short references stay links.
+function reportHtml(lines) {
+  return lines.map(line => line.parts.map(p => p.url ? `<a href="${escapeHtml(p.url)}">${escapeHtml(p.text)}</a>`
+    : escapeHtml(p.text)).join("")).join("<br>");
+}
+
+async function copyReport(compact) {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      "text/html": new Blob([reportHtml(compact.lines)], { type: "text/html" }),
+      "text/plain": new Blob([compact.text], { type: "text/plain" }),
+    })]);
+    toast("Report copied: paste it into the Slack thread, the links stay");
+  } catch (e) { toast(`Copy failed: ${e}`); }
+}
+
+// The weekly update (one line per PR, with links), and the details per card on request.
+async function showReport(since, until, details = false) {
   const d = document.getElementById("report");
   const q = new URLSearchParams();
   if (since) q.set("since", since);
@@ -301,15 +334,29 @@ async function showReport(since, until) {
   } catch (e) { toast(`Report: ${e}`); return; }
   const from = h("input", { type: "date", value: data.since });
   const to = h("input", { type: "date", value: data.until });
-  const text = h("pre", { class: "report-text" }, data.markdown);
+  const period = (label, which, help) => h("button", { type: "button", "data-help": help,
+    onclick: () => showReport(...reportPeriod(which), details) }, label);
+  const compact = h("div", { class: "report-compact" }, data.compact.lines.map(line =>
+    h("div", { class: `rp-${line.kind}` }, line.parts.map(p => p.url
+      ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.text) : p.text))));
   d.replaceChildren(
-    h("h2", {}, "Work report"),
-    h("div", { class: "actions" }, "From ", from, " to ", to,
-      h("button", { type: "button", onclick: () => showReport(from.value, to.value) }, "Show"),
-      h("button", { type: "button", onclick: () => navigator.clipboard.writeText(data.markdown)
-        .then(() => toast("Report copied"), e => toast(`Copy failed: ${e}`)) }, "Copy"),
-      h("button", { type: "button", onclick: () => d.close() }, "Close")),
-    text);
+    h("h2", {}, "Week report"),
+    h("div", { class: "actions" },
+      period("This week", "this", "From Monday to today."),
+      period("Last week", "last", "Monday to Sunday of the week before."),
+      period("2 weeks", "two", "The week before and this week."),
+      "From ", from, " to ", to,
+      h("button", { type: "button", onclick: () => showReport(from.value, to.value, details) }, "Show")),
+    details ? h("pre", { class: "report-text" }, data.markdown) : compact,
+    h("div", { class: "actions" },
+      details
+        ? h("button", { type: "button", onclick: () => navigator.clipboard.writeText(data.markdown)
+            .then(() => toast("Details copied"), e => toast(`Copy failed: ${e}`)) }, "Copy details")
+        : h("button", { type: "button", class: "primary", "data-help": "Copy the report with its links. Paste it into the thread of the weekly reminder.",
+            onclick: () => copyReport(data.compact) }, "Copy for Slack"),
+      h("button", { type: "button", "data-help": details ? "Back to the short form." : "One section per card: stage moves, PR events, the last note.",
+        onclick: () => showReport(data.since, data.until, !details) }, details ? "Short form" : "Details"),
+      h("button", { type: "button", onclick: () => d.close() }, "Close")));
   if (!d.open) d.showModal();
 }
 

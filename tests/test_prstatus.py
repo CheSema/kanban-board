@@ -219,11 +219,13 @@ class PRStatusTest(unittest.TestCase):
         def gh(args):
             self.gh_calls.append(args)
             title = "Parts are lost after a restart" if args[0] == "issue" else "Keep the parts of a detached partition"
-            return json.dumps({"state": "OPEN", "title": title, "comments": [], "statusCheckRollup": []})
+            return json.dumps({"state": "MERGED", "title": title, "comments": [], "statusCheckRollup": [],
+                               "mergedAt": "2026-12-16T08:00:00Z"})
         c = PRStatusCache(self.paths, run_gh=gh)
         c.refresh_stale([PR1, issue], now=1.0)
         self.assertEqual((c.cached(PR1).title, c.cached(issue).title),
                          ("Keep the parts of a detached partition", "Parts are lost after a restart"))
+        self.assertEqual((c.cached(PR1).merged_at, c.cached(issue).merged_at), ("2026-12-16T08:00:00Z", ""))
         self.assertTrue(all("title" in a[a.index("--json") + 1].split(",") for a in self.gh_calls))
         self.assertEqual(PRStatus(url=PR1, state="OPEN", review="", checks="", fetched=0.0).title, "")   # read before
 

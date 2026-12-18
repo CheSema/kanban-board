@@ -318,9 +318,29 @@ The PR poll adds a line when a PR of a work card changes on GitHub: merged, clos
 Each line has the time, the card, its title and kind, and the writer: `session`, `web`, `refresher` or `github`.
 The file is never trimmed and never leaves the machine. A line that cannot be read is an error, because the report would be wrong.
 
-`board report [--since D] [--until D]`, `GET /api/report` and the "Week report" button print Markdown (`kanban/report.py`).
-The default period is this week from Monday.
-The report has one section for each card that the user, a session or GitHub changed in the period, by priority. A section has:
+The report has two forms (`kanban/report.py`). The default period is this week from Monday.
+
+The weekly update is the form that people post in the team thread. It is short: the aim is 10 to 20 lines.
+`board report [--since D] [--until D]` prints it as Markdown. `GET /api/report` gives it as lines of text and links (`compact`).
+The "Week report" button shows it with the buttons "This week", "Last week" and "2 weeks".
+"Copy for Slack" puts it on the clipboard as rich text and as plain text, so the short references stay links after a paste.
+
+| Section | What it lists |
+|---|---|
+| `Merged:` | One line for each PR that merged in the period: the title of the PR, its short reference, and the source of its card in brackets. |
+| `Ongoing:` | One line for each open PR of a card that changed in the period, with one state: `draft`, `merge queue`, `approved`, `in review`, `CI`, `waiting for review`. |
+| `Escalations and incidents:` | Escalation and incident cards without a PR in the two sections above: the source, the title, the stage. |
+| `Other:` | Other cards that the user or a session changed and that have no line above: the title, the source, the stage. Cards in `new`, `backlog`, `deferred` and `blocked` are left out. |
+| `Reviews:` | One line: the PRs whose review the user posted in the period. |
+
+A section without items is left out. A PR that is on two cards has one line. A period longer than 7 days starts with "For N weeks:".
+A PR counts as merged in the period by its merge time on GitHub. When the board has no merge time yet, the day the board noticed the merge counts.
+A card that nobody changed in the period is in the report when one of its PRs merged in the period.
+The title of a line is the title of the PR on GitHub; without it, the title of the card.
+Only the PRs themselves are listed, not their sync PRs or backports.
+
+The details are the long form: `board report --details`, the `markdown` field of `GET /api/report`, and the "Details" button.
+They have one section for each card that the user, a session or GitHub changed in the period, by priority. A section has:
 
 - the path of the stages;
 - the PRs that were linked, approved and merged;
@@ -328,7 +348,6 @@ The report has one section for each card that the user, a session or GitHub chan
 - the last summary that the user or a session wrote, else the summary of the board, marked so.
 
 The section "Also" counts what only the board did.
-The report is raw material for the text that the user sends.
 
 ### Local configuration
 
@@ -402,6 +421,7 @@ Two more local files are optional: `review-interests.json` and `intake-identity.
 - 2026-12-15: Only review cards get the security marker, as part of the kind badge. A work card keeps its own kind (user).
 - 2026-12-15: The journal and the week report were added. The journal starts on 2026-12-15; earlier changes are not recorded. This replaced the first decision that reports are not in scope.
 - 2026-12-15: Everything that is specific to the user's organisation moved to the local file `config.json`. The tests use a made-up organisation.
+- 2026-12-18: The report got the form of the weekly update (user: "format it with the best practice and compact"). The form follows how the team posts its updates: own work and reviews only, one line per PR with its title and one link, related items in sections, the state in one word, no plans and no greeting. The long report stays as "Details".
 - 2026-12-16: The header buttons got clear names ("Find new tasks", "Read PR states", "Week report", "Activity log"), and help boxes replaced the tooltips of the browser.
 - 2026-12-18: The status block of a work card shows one track for each PR (see `prs.md`).
 - 2026-12-18: The "My move" rules moved from the view module to `kanban/moves.py`. The page script `web/app.js` became `web/common.js` and `web/board.js`.
