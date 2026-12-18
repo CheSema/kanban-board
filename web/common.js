@@ -311,11 +311,15 @@ function summaryBlock(card, full) {
 
 // The status block: fixed labels on the left, one short value each, colored by what it asks of the
 // user (red: act, amber: wait, green: done). "Next" comes first.
-function statusBlock(card, withNext = true, skip = []) {
+// prRows false: without the rows about PRs (the track of each PR, CI, Review, Merge); the user turns
+// them off for a column, and they are off in "done" by default.
+const PR_ROWS = ["CI", "Review", "Merge"];
+
+function statusBlock(card, withNext = true, skip = [], prRows = true) {
   const rows = [];
   const row = (label, cls, value) => rows.push(h("div", { class: "st-label" }, label), h("div", { class: `st-val ${cls}` }, value));
   if (withNext && card.next_step) row("Next", "st-next", h("span", { title: card.next_step }, compactRefs(card.next_step, card)));
-  for (const r of (card.status || []).filter(r => !skip.includes(r.label))) {
+  for (const r of (card.status || []).filter(r => !skip.includes(r.label) && (prRows || !(r.url || PR_ROWS.includes(r.label))))) {
     // A row with a url is the track of one PR: its label is the PR, its parts are the steps.
     const label = r.url ? refLink(r.url, r.label) : r.label;
     row(label, r.url ? "st-track" : "", r.parts.map(p => h("span", { class: `st-part ${p.tone || "lead"}`, title: p.title || null },

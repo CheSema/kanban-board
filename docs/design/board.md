@@ -215,7 +215,7 @@ Below the header are the error bar, the "My move" list, the two rows, and the li
 - Each row has one column for each stage. `blocked` and `deferred` are at the right. `deferred` is collapsed until the user opens it. An empty column is narrow.
 - A column sorts its cards by priority, then by kind (see the weights below), then by the last update. The `new` column of the review row sorts by fit first.
 - `done` and `taken` show the cards of the last 14 days. Older cards stay as files.
-- A column header has a refresh button for the summaries of its cards, a switch that hides the summaries of the column, and the count. With a filter the count reads "matching / all".
+- A column header has a refresh button for the summaries of its cards, a switch "summary" that hides the summaries of the column, a switch "status" that hides the PR status rows of its cards (the track of each PR, CI, Review, Merge), and the count. The "status" switch is off in the two `done` columns until the user changes it: a finished card needs no CI line. The browser keeps both choices. With a filter the count reads "matching / all".
 - A drag moves a card to another column of its row.
 
 A card on the board shows, from the top:
@@ -425,6 +425,7 @@ Two more local files are optional: `review-interests.json` and `intake-identity.
 - 2026-12-15: The journal and the week report were added. The journal starts on 2026-12-15; earlier changes are not recorded. This replaced the first decision that reports are not in scope.
 - 2026-12-15: Everything that is specific to the user's organisation moved to the local file `config.json`. The tests use a made-up organisation.
 - 2026-12-18: The report got the form of the weekly update (user: "format it with the best practice and compact"). The form follows how the team posts its updates: own work and reviews only, one line per PR with its title and one link, related items in sections, the state in one word, no plans and no greeting. The long report stays as "Details".
+- 2026-12-18: The PR status rows can be turned off per column, and are off in `done` (user: "for the cards in done, lets do not write CI and Pr status, or make this configurable like summary check box").
 - 2026-12-16: The header buttons got clear names ("Find new tasks", "Read PR states", "Week report", "Activity log"), and help boxes replaced the tooltips of the browser.
 - 2026-12-18: The status block of a work card shows one track for each PR (see `prs.md`).
 - 2026-12-18: The "My move" rules moved from the view module to `kanban/moves.py`. The page script `web/app.js` became `web/common.js` and `web/board.js`.

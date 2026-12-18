@@ -6,6 +6,9 @@ const ROW_TITLES = { work: "Work", review: "Reviews" };
 const expanded = new Set(JSON.parse(localStorage.getItem("board.expanded") || "[]"));
 // Columns ("row/stage") whose cards hide their summary; the user chooses per column.
 const noSummary = new Set(JSON.parse(localStorage.getItem("board.noSummary") || "[]"));
+// Columns whose cards hide their PR status rows (tracks, CI, Review, Merge); until the user chooses, the
+// two "done" columns: a finished card needs no CI line.
+const noStatus = new Set(JSON.parse(localStorage.getItem("board.noStatus") || '["work/done", "review/done"]'));
 // Cards whose "Old sessions" list the user opened: a redraw keeps it open.
 const openOldSessions = new Set();
 
@@ -107,7 +110,7 @@ function relatedLinks(card) {
   return links.length ? h("div", { class: "links related" }, h("span", { class: "rel-label" }, "Related"), links) : null;
 }
 
-function cardEl(card, showSummary = true) {
+function cardEl(card, showSummary = true, showStatus = true) {
   const el = h("div", { class: "card", draggable: "true", "data-id": card.id, onclick: e => openDetail(card.id, e),
                         onauxclick: middleClickOpens(card.id) },
     h("div", { class: "top" },
@@ -124,7 +127,7 @@ function cardEl(card, showSummary = true) {
       h("ul", { class: "sessions" }, card.old_sessions.map(s => sessionItem(s, card)))) : null,
     h("div", { class: "title" }, card.title),
     card.stage === "deferred" && card.deferred_until ? h("div", { class: "next" }, `until ${card.deferred_until}`) : null,
-    statusBlock(card),
+    statusBlock(card, true, [], showStatus),
     // A posted review whose author answered: "Looked" says the user saw it and has nothing to add now.
     card.look_again ? h("button", { class: "looked", type: "button",
       "data-help": `You saw it: ${card.look_again}. The card stops asking until the author answers again or pushes.`,
@@ -175,8 +178,15 @@ function columnEl(row, col) {
             localStorage.setItem("board.noSummary", JSON.stringify([...noSummary]));
             render();
           } }), "summary"),
+        collapsed ? null : h("label", { class: "sumtoggle", "data-help": "Show the PR status of the cards in this column: the line of each PR, CI, Review, Merge.",
+                                        onclick: e => e.stopPropagation() },
+          h("input", { type: "checkbox", checked: !noStatus.has(key), onchange: e => {
+            if (e.target.checked) noStatus.delete(key); else noStatus.add(key);
+            localStorage.setItem("board.noStatus", JSON.stringify([...noStatus]));
+            render();
+          } }), "status"),
         h("span", { "data-help": col.count.includes("/") ? "Cards that match the filters / all cards in the column." : null }, col.count))),
-    h("div", { class: "cards" }, col.cards.map(c => cardEl(c, !noSummary.has(key)))));
+    h("div", { class: "cards" }, col.cards.map(c => cardEl(c, !noSummary.has(key), !noStatus.has(key)))));
   el.addEventListener("dragover", e => { e.preventDefault(); el.classList.add("drop"); });
   el.addEventListener("dragleave", () => el.classList.remove("drop"));
   el.addEventListener("drop", e => {
