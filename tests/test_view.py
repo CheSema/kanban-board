@@ -495,11 +495,11 @@ class ViewTest(unittest.TestCase):
         from kanban.prstatus import PRStatus
         pr = "https://github.com/example-org/app/pull/1"
 
-        def review_card(**status):
+        def review_card(card_fields={}, **status):
             fields = dict(url=pr, state="OPEN", review="", checks="pass", fetched=0.0, my_review="COMMENTED",
                           my_review_old=False, my_threads=2, my_answered=0)
             self.prs._entries[pr] = PRStatus(**dict(fields, **status))
-            board = self.build([make_card(id="r", kind="review", stage="posted", source=pr)])
+            board = self.build([make_card(id="r", kind="review", stage="posted", source=pr, **card_fields)])
             card = self.column(board, "review", "posted")["cards"][0]
             row = next(([(p["text"], p["tone"]) for p in r["parts"]] for r in card["status"] if r["label"] == "Review"), None)
             return row, card["suggestion"], [m["action"] for m in board["my_move"]]
@@ -508,6 +508,10 @@ class ViewTest(unittest.TestCase):
             [("look again: the author answered 1 of your threads", "todo")],
             {"stage": "reviewing", "reason": "the author answered 1 of your threads"},
             ["Look again at #1: the author answered 1 of your threads"]))
+        # The card waited for that answer: the wait is over, so it does not hide the move.
+        waiting = dict(waiting_for="the author's answer", waiting_since="2026-12-13")
+        self.assertEqual(review_card(waiting, my_answered=1)[2], ["Look again at #1: the author answered 1 of your threads"])
+        self.assertEqual(review_card(waiting)[2], [])
         self.assertEqual(review_card(my_review_old=True)[0], [("look again: the author pushed after your review", "todo")])
         self.assertEqual(review_card(my_review_old=True, my_threads=0)[0], [("posted; the author's turn", "wait")])
         self.assertEqual(review_card(my_review="APPROVED", my_review_old=True), ([("you approved", "done")], None, []))

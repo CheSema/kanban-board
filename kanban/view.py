@@ -244,9 +244,13 @@ def _backport_move(items: list):
 
 def my_move(card, statuses: list, families: list = ()):
     """The user's next action on the card, or None when the next action is not the user's."""
-    if card.waiting_for or card.stage in SIDE_STAGES:
+    if card.stage in SIDE_STAGES:
         return None
-    again = _look_again(card, statuses)   # a posted review whose author answered: the user's move again
+    # A posted review whose author answered is the user's move again, also when the card waited for
+    # exactly that answer.
+    again = _look_again(card, statuses)
+    if card.waiting_for and not again:
+        return None
     if again:
         pr = card.source or next((u for u in card.links if is_pr_url(u)), "")
         return Move(f"Look again at {_refs([pr] if pr else [])}: {again}", OTHERS_WAIT)
