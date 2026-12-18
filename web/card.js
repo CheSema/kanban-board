@@ -168,7 +168,7 @@ function headerBlock(card, move) {
         .then(r => { if (r) toast("Marked as looked at: the card waits for the next answer or push"); }),
         { class: "primary", "data-help": `You saw it: ${card.look_again}. The card stops asking until the author answers again or pushes.` }) : null,
       session ? button("Open session", () => act("open", { session_id: session.id })) : null,
-      button("New session", () => cardAct(card, "start", {})),
+      newSessionButtons(card),
       button("Refresh", () => act("refresh", { card: card.id }).then(r => { if (r) toast("Refresh requested"); })),
       stageMove,
       card.stage === "blocked" || card.stage === "deferred"
@@ -291,19 +291,33 @@ function fieldsSection(card) {
   return section("Fields", h("div", { class: "cp-fields" }, rows.flatMap(([k, v]) => [h("label", {}, k), v])));
 }
 
+// "New session", and for a card whose new session starts with a first prompt also "Empty session".
+function newSessionButtons(card) {
+  if (!card.first_prompt) return [button("New session", () => cardAct(card, "start", {}))];
+  return [
+    button("New session", () => cardAct(card, "start", {}),
+           { "data-help": "A new session that starts the review at once: it collects the context, explains the PR and drafts the findings." }),
+    button("Empty session", () => cardAct(card, "start", { empty: true }),
+           { "data-help": "A new session without the review prompt: it waits for your first prompt." })];
+}
+
 function sessionsSection(card) {
+  // Three lines per session: the role with the state, the title with the age, the actions.
+  // The role keeps the whole width, so a long role does not wrap into a narrow column.
   const item = (s, current) => h("li", {},
     sessionDot(s),
     h("div", { class: "cp-sess" },
-      h("div", {}, inlineText(s.role, "role", v => cardAct(card, "role", { session_id: s.id, role: v })), sessionWord(s)),
-      h("small", { title: s.id }, `${s.title || s.id.slice(0, 8)} · ${s.expired ? "expired" : ago(s.last_activity) + " ago"}`)),
-    h("span", { class: "cp-sess-actions" },
-      s.expired ? null : button("Open", () => act("open", { session_id: s.id }), { class: "small" }),
-      s.closable ? button("Close", () => closeSession(s), { class: "small", "data-help": CLOSE_HELP }) : null,
-      button(current ? "Not current" : "Current", () => cardAct(card, current ? "retire" : "restore", { session_id: s.id }),
-             { class: "small" }),
-      button("Unlink", () => { if (confirm("Unlink this session?")) cardAct(card, "unlink", { session_id: s.id }); },
-             { class: "small" })));
+      h("div", { class: "cp-sess-head" },
+        inlineText(s.role, "role", v => cardAct(card, "role", { session_id: s.id, role: v })), sessionWord(s)),
+      h("small", { title: `${s.title}\n${s.id}` }, `${s.title || s.id.slice(0, 8)} · ${s.expired ? "expired" : ago(s.last_activity) + " ago"}`),
+      h("div", { class: "cp-sess-actions" },
+        s.expired ? null : button("Open", () => act("open", { session_id: s.id }),
+                                  { class: "small", "data-help": "Bring the session to the front in iTerm2, or open a tab for it." }),
+        s.closable ? button("Close", () => closeSession(s), { class: "small", "data-help": CLOSE_HELP }) : null,
+        button(current ? "Not current" : "Current", () => cardAct(card, current ? "retire" : "restore", { session_id: s.id }),
+               { class: "small quiet", "data-help": current ? "Move the session to Old sessions." : "Make it a current session of the card again." }),
+        button("Unlink", () => { if (confirm("Unlink this session?")) cardAct(card, "unlink", { session_id: s.id }); },
+               { class: "small quiet", "data-help": "Take the session off the card. The session itself stays." }))));
   const picker = h("select", { onchange: () => { if (picker.value) cardAct(card, "link", { session_id: picker.value }); } },
     h("option", { value: "" }, "Link session…"),
     board.unlinked.map(u => h("option", { value: u.session.id },
@@ -312,7 +326,7 @@ function sessionsSection(card) {
     card.sessions.length ? h("ul", { class: "cp-sessions" }, card.sessions.map(s => item(s, true))) : h("small", {}, "no current session"),
     card.old_sessions.length ? h("details", {}, h("summary", {}, `Old sessions (${card.old_sessions.length})`),
       h("ul", { class: "cp-sessions" }, card.old_sessions.map(s => item(s, false)))) : null,
-    h("div", { class: "actions" }, button("New session", () => cardAct(card, "start", {})), picker)));
+    h("div", { class: "actions" }, newSessionButtons(card), picker)));
 }
 
 function activitySection() {

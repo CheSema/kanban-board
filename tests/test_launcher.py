@@ -80,6 +80,8 @@ class LauncherTest(unittest.TestCase):
         self.launcher.new_session(card)
         # The tab starts the background session and links it; the name and the brief come from the card.
         self.assertEqual(inner(self.calls[0]), ["cd", "/w/my dir", "&&", BOARD, "attach", "--card", "c1;", BOARD, "detached"])
+        self.launcher.new_session(card, empty=True)
+        self.assertEqual(inner(self.calls[1])[3:8], [BOARD, "attach", "--card", "c1", "--empty;"])
 
 
 if __name__ == "__main__":

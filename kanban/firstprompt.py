@@ -18,9 +18,14 @@ OWN_NAME = "review-prompt.md"
 PLACE = "{pr}"
 
 
+def has_first_prompt(card: Card) -> bool:
+    """A new session of this card starts with a first prompt, unless the user asks for an empty one."""
+    return row_of(card.kind) == "review" and bool(card.source) and is_pr_url(card.source)
+
+
 def first_prompt(paths: Paths, card: Card) -> Optional[str]:
     """The first prompt for a new session of the card, or None: the session waits for the user."""
-    if row_of(card.kind) != "review" or not card.source or not is_pr_url(card.source):
+    if not has_first_prompt(card):
         return None
     own = paths.board_home / OWN_NAME
     source = own if own.exists() else DEFAULT

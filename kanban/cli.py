@@ -37,6 +37,7 @@ def _parser() -> argparse.ArgumentParser:
                                       "session, then attaches this terminal to it")
     s.add_argument("session", nargs="?")
     s.add_argument("--card", help="start a new session for this card")
+    s.add_argument("--empty", action="store_true", help="with --card: no first prompt")
     sub.add_parser("detached", help="internal: this tab shows its session no more")
     s = sub.add_parser("list", help="list cards")
     s.add_argument("--json", action="store_true")
@@ -62,8 +63,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--blocked-by")
     s.add_argument("--until")
     s.add_argument("--reason")
-    for name in ("resume", "unwait", "start"):
+    for name in ("resume", "unwait"):
         sub.add_parser(name).add_argument("card")
+    s = sub.add_parser("start", help="open a tab with a new session of the card")
+    s.add_argument("card")
+    s.add_argument("--empty", action="store_true", help="a review card: without the review prompt")
     s = sub.add_parser("wait", help="set what the card waits for")
     s.add_argument("card")
     s.add_argument("text")
@@ -175,7 +179,7 @@ def _run(args, app) -> int:
     elif cmd in ("resume", "unwait"):
         app.act(cmd, {"card": args.card})
     elif cmd == "start":
-        app.act("start", {"card": args.card})
+        app.act("start", {"card": args.card, "empty": args.empty})
     elif cmd == "wait":
         app.act("wait", {"card": args.card, "text": args.text})
     elif cmd in ("link", "unlink", "retire", "restore"):
@@ -248,7 +252,7 @@ def _attach(args) -> int:
     paths = Paths.default()
     try:
         attach.attach(paths, os.environ, Background(), os.getcwd(), hook.finish_tab_later,
-                      session_id=args.session, card_id=args.card)
+                      session_id=args.session, card_id=args.card, empty=args.empty)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
         hook.log(paths, f"attach {args.card or args.session}: {e}")
         print(f"board: the session did not open: {e}", file=sys.stderr)

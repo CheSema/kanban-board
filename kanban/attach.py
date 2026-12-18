@@ -32,13 +32,15 @@ def _link(store: Store, card_id: str, session_id: str, now: datetime) -> None:
 
 
 def prepare(paths: Paths, background: Background, cwd: str, session_id: Optional[str] = None,
-            card_id: Optional[str] = None, now: Optional[datetime] = None) -> Listed:
+            card_id: Optional[str] = None, now: Optional[datetime] = None, empty: bool = False) -> Listed:
     """The background session to attach to: a new one for the card (linked to it), or the given one,
-    woken when it does not run. ValueError: there is nothing to attach to."""
+    woken when it does not run. `empty`: the new session gets no first prompt and waits for the user.
+    ValueError: there is nothing to attach to."""
     if card_id:
         store = Store(paths)
         card = store.load(card_id)[0]
-        listed = background.start(card.dir, session_name(card.id, card.title), first_prompt(paths, card))
+        prompt = None if empty else first_prompt(paths, card)
+        listed = background.start(card.dir, session_name(card.id, card.title), prompt)
         _link(store, card_id, listed.session_id, now or datetime.now(timezone.utc))
         return listed
     if not session_id:
@@ -53,8 +55,8 @@ def prepare(paths: Paths, background: Background, cwd: str, session_id: Optional
 
 def attach(paths: Paths, env: Mapping[str, str], background: Background, cwd: str, later: Callable[[str, str], None],
            execute: Callable[[str, list], None] = os.execv, session_id: Optional[str] = None,
-           card_id: Optional[str] = None, now: Optional[datetime] = None) -> None:
-    listed = prepare(paths, background, cwd, session_id, card_id, now)
+           card_id: Optional[str] = None, now: Optional[datetime] = None, empty: bool = False) -> None:
+    listed = prepare(paths, background, cwd, session_id, card_id, now, empty)
     iterm = env.get("ITERM_SESSION_ID", "")
     if ":" in iterm:
         tab = iterm.split(":", 1)[1]

@@ -269,7 +269,10 @@ def find_claude_pid(start_pid: int, ps: Callable[[int], tuple] = _ps) -> Optiona
     pid = start_pid
     for _ in range(10):
         ppid, comm = ps(pid)
-        if os.path.basename(comm) == "claude":
+        # A background session names its process "claude bg-spare". Its parents are also named after
+        # claude (the pty host, the background service), so the first match from below is the session.
+        name = os.path.basename(comm)
+        if name == "claude" or name.startswith("claude "):
             return pid
         if ppid <= 1:
             return None

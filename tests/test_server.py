@@ -13,7 +13,7 @@ from tests.helpers import make_card, temp_paths
 
 
 class FakeLauncher:
-    def new_session(self, card):
+    def new_session(self, card, empty=False):
         pass
 
     def open_session(self, sid, info, live, is_live, listed=None, tab=""):

@@ -62,6 +62,8 @@ class AttachTest(unittest.TestCase):
         self.assertEqual((what, name), ("start", "rev-7: Add retries"))
         self.assertTrue(prompt.startswith(f"Help me review {pr}."))
         self.assertEqual(self.store.load("rev-7")[0].sessions[0].id, SID)
+        self.run_attach(b, card_id="rev-7", empty=True)                 # "Empty session": it waits for the user
+        self.assertEqual(b.calls[1], ("start", "/work/app", "rev-7: Add retries"))
 
     def test_a_broken_review_prompt_starts_nothing(self):
         (self.paths.board_home / "review-prompt.md").write_text("no place for the link", encoding="utf-8")

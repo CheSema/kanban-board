@@ -212,10 +212,28 @@ function summariesText(r) {
   return `Summaries: ${state}${r.paused && running.length ? " (paused)" : ""} · ${r.queue} waiting · ${r.runs_today} of ${r.limit} today · next ${next}`;
 }
 
+function closeAllSessions() {
+  const b = board.background || { total: 0, working: 0 };
+  const working = b.working ? ` ${b.working} of them work${b.working === 1 ? "s" : ""} now and will stop.` : "";
+  if (!confirm(`Close ${b.total} background session${b.total === 1 ? "" : "s"}?${working}\nThe conversations are kept.`)) return;
+  act("close", { all: true }).then(r => { if (r) toast(`${r.count} session${r.count === 1 ? "" : "s"} closed`); });
+}
+
+// The background sessions of the cards, at the end of the status line, with "close all".
+// It shows only while there are such sessions, so the header keeps its width.
+function backgroundNodes() {
+  const b = board.background;
+  if (!b || !b.total) return [];
+  return [` · ${b.total} session${b.total === 1 ? "" : "s"} in background${b.working ? `, ${b.working} working` : ""} `,
+    h("button", { type: "button", class: "small quiet close-all", onclick: closeAllSessions,
+                  "data-help": "Close every background session of the cards on the board. A session stops and frees its memory. Its conversation is kept, and “Open session” continues it. Sessions in plain tabs stay." },
+      "close all")];
+}
+
 function renderRefresher() {
   const r = board.refresher;
   const el = document.getElementById("refresher");
-  if (!r) { el.textContent = ""; return; }
+  if (!r) { el.replaceChildren(...backgroundNodes()); return; }
   let text = summariesText(r);
   const i = board.intake;
   if (i && i.time) {
@@ -232,7 +250,7 @@ function renderRefresher() {
       + (parts.length ? `: ${parts.join(", ")}` : "") + "."
       + (spend.since ? ` Counted since ${localStamp(spend.since)}.` : "");
   }
-  el.textContent = text;
+  el.replaceChildren(text, ...backgroundNodes());
   el.classList.toggle("paused", !!r.paused);
   el.dataset.help = SUMMARIES_HELP + cost + (i && i.errors.length ? "\nErrors of the last task search:\n" + i.errors.join("\n") : "");
 }
@@ -530,13 +548,6 @@ document.getElementById("check-new").addEventListener("click", () =>
 document.getElementById("activity-open").addEventListener("click", () => { activityShown = ""; showActivity(); });
 document.getElementById("report-open").addEventListener("click", () => showReport());
 closeOnOutsideClick(document.getElementById("report"), () => document.getElementById("report").close());
-document.getElementById("close-sessions").addEventListener("click", () => {
-  const b = board.background || { total: 0, working: 0 };
-  if (!b.total) { toast("No card has a session in the background"); return; }
-  const working = b.working ? ` ${b.working} of them work${b.working === 1 ? "s" : ""} now and will stop.` : "";
-  if (!confirm(`Close ${b.total} background session${b.total === 1 ? "" : "s"}?${working}\nThe conversations are kept.`)) return;
-  act("close", { all: true }).then(r => { if (r) toast(`${r.count} session${r.count === 1 ? "" : "s"} closed`); });
-});
 document.getElementById("read-prs").addEventListener("click", () =>
   act("prs", {}).then(r => { if (r) toast("Reading every open PR and issue from GitHub; the board updates in about 15 seconds"); }));
 closeOnOutsideClick(document.getElementById("activity"), () => document.getElementById("activity").close());

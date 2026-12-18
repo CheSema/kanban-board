@@ -1,6 +1,6 @@
 import unittest
 
-from kanban.firstprompt import first_prompt
+from kanban.firstprompt import first_prompt, has_first_prompt
 from tests.helpers import make_card, temp_paths
 
 PR = "https://github.com/example-org/app/pull/7"
@@ -26,6 +26,8 @@ class FirstPromptTest(unittest.TestCase):
         self.assertIsNone(first_prompt(self.paths, make_card(kind="review", stage="to-review", source=None)))
         issue = "https://github.com/example-org/app/issues/7"
         self.assertIsNone(first_prompt(self.paths, make_card(kind="review", stage="to-review", source=issue)))
+        self.assertFalse(has_first_prompt(make_card(kind="fix", source=PR)))
+        self.assertTrue(has_first_prompt(make_card(kind="review", stage="to-review", source=PR)))
 
     def test_only_the_link_of_the_card_goes_into_the_text(self):
         # The title and the body can hold text from GitHub: they must not become a prompt.

@@ -613,6 +613,12 @@ class HookTest(unittest.TestCase):
         self.assertEqual(hook.find_claude_pid(300, ps=lambda pid: table[pid]), 100)
         self.assertIsNone(hook.find_claude_pid(300, ps=lambda pid: {300: (1, "python3")}[pid]))
 
+    def test_find_claude_pid_takes_the_session_process_of_a_background_session(self):
+        # Above a background session are the pty host and the background service, both named after claude.
+        table = {300: (200, "/bin/zsh"), 200: (150, "claude bg-spare"), 150: (100, "claude bg-pty-host"),
+                 100: (1, "/Users/me/.local/bin/claude")}
+        self.assertEqual(hook.find_claude_pid(300, ps=lambda pid: table[pid]), 200)
+
 
 if __name__ == "__main__":
     unittest.main()

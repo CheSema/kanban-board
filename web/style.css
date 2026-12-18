@@ -109,7 +109,10 @@ option { background-color: var(--card); color: var(--fg); }
 .refresh.failed, .refresh.stopped { color: var(--red); }
 .refresh.limit, .refresh.waiting { color: var(--amber); }
 a.badge.source { color: var(--accent); border-color: var(--accent); text-decoration: none; }
-#refresher { margin-left: auto; color: var(--muted); font-size: 12px; }
+/* The status text gives way first: the buttons stay in one row as long as the text has 220px. */
+#refresher { margin-left: auto; color: var(--muted); font-size: 12px; flex: 0 100 auto; min-width: 220px; }
+header > button { flex: none; white-space: nowrap; }
+#refresher .close-all { margin-top: 0; text-decoration: underline; padding: 0 2px; }
 .column.empty { min-width: 130px; width: 130px; }   /* still a drop target */
 .col-tools { display: flex; gap: 6px; align-items: center; }
 .sumtoggle { font-weight: normal; font-size: 11px; color: var(--muted); display: flex; gap: 2px; align-items: center; cursor: pointer; }
@@ -194,11 +197,20 @@ button.looked { font-size: 11px; padding: 0 8px; margin: 2px 0 3px; color: var(-
 .cp-val { cursor: pointer; border-bottom: 1px dashed var(--line); word-break: break-word; }
 .cp-val:hover { border-bottom-color: var(--accent); }
 .cp-sessions, .cp-activity { list-style: none; margin: 0; padding: 0; }
-.cp-sessions li { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.cp-sessions li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.cp-sessions li:last-child { border-bottom: 0; }
+.cp-sessions li > .dot { margin-top: 6px; }
 .cp-sess { flex: 1; min-width: 0; }
-.cp-sess small { color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cp-sess-actions { display: flex; gap: 4px; }
+.cp-sess-head { display: flex; gap: 8px; align-items: baseline; }
+.cp-sess-head > .cp-val { min-width: 0; overflow-wrap: anywhere; }
+.cp-sess-head .sess-state { margin-left: auto; border: 1px solid currentColor; border-radius: 9px; padding: 0 7px; line-height: 16px; }
+.cp-sess small { color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.cp-sess-actions { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
 .cp-sess-actions button.small { margin-top: 0; }
+button.quiet { border-color: transparent; background: none; color: var(--muted); }
+button.quiet:hover { color: var(--fg); border-color: var(--line); }
+.cp-sec details > summary { margin: 6px 0 2px; }
+.cp-sec .actions select { flex: 1 1 140px; min-width: 0; max-width: 100%; }
 .cp-activity li { padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .cp-activity small { color: var(--muted); }
 .cp-sec details summary { cursor: pointer; color: var(--muted); margin-top: 6px; }

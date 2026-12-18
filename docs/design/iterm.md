@@ -80,7 +80,7 @@ The user: "I want to keep them doing if I close tab." Claude Code has this funct
 - The card shows what each session does: `working`, `waits for you`, or idle. A current session that waits for the user makes the card the user's move ("Answer the session"), unless the card is finished or put aside.
 - The board reads the session list at most once in 5 seconds. A failure shows in the error bar of the board, and the board works on without the states.
 - "Close" stops a background session (`claude stop`) and closes its tab. The conversation stays, and "Open session" continues it. The button is on the session line of the board card and of the card page; `board close <session>` does the same.
-- "Close sessions" in the header stops every background session that a card links (`board close --all`). It asks first and says how many sessions work now. A session that no card links, and a session in a plain tab, stay.
+- "close all" at the end of the status line stops every background session that a card links (`board close --all`). It shows with the number of these sessions, and only while there are some. It asks first and says how many sessions work now. A session that no card links, and a session in a plain tab, stay.
 - The tab command is `board attach ...; board detached`. When `claude attach` ends (the session stopped, or the user detached), `board detached` takes the tab off the record. So "Open session" never focuses a tab that shows only a shell.
 
 ### The first prompt of a review session

@@ -572,6 +572,6 @@ class App:
         if action == "start":
             # The new tab starts the session in the background and links it to the card (attach.py):
             # Claude Code chooses the id of a background session, so the board cannot link it before.
-            self.launcher.new_session(self.store.load(p["card"])[0])
+            self.launcher.new_session(self.store.load(p["card"])[0], bool(p.get("empty")))
             return {"ok": True, "result": "started"}
         raise ValueError(f"unknown action {action!r}")

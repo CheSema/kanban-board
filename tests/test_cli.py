@@ -19,8 +19,8 @@ class FakeLauncher:
         self.started = []
         self.opened = []
 
-    def new_session(self, card):
-        self.started.append(card.id)
+    def new_session(self, card, empty=False):
+        self.started.append((card.id, "empty") if empty else card.id)
 
     def open_session(self, session_id, info, live, is_live, listed=None, tab=""):
         self.opened.append(session_id)
@@ -88,9 +88,11 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli("start", "t")[0], 0)
         self.assertEqual(self.launcher.started, ["t"])
         self.assertEqual(self.card("t").sessions, [])   # the tab links the session: only it knows the id
+        self.assertEqual(self.run_cli("start", "t", "--empty")[0], 0)
+        self.assertEqual(self.launcher.started, ["t", ("t", "empty")])
 
     def test_start_failure_is_reported(self):
-        def boom(card):
+        def boom(card, empty=False):
             raise ValueError("it2: no window")
         self.launcher.new_session = boom
         self.run_cli("new", "T", "--kind", "fix", "--priority", "P1", "--id", "t")

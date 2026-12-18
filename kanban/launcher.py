@@ -98,7 +98,7 @@ class Launcher:
         self.run(self._attach(info.cwd, session_id))   # the tab continues it in the background
         return "resumed"
 
-    def new_session(self, card: Card) -> None:
+    def new_session(self, card: Card, empty: bool = False) -> None:
         """A new tab that starts a background session for the card and links it (the card brief comes
-        from the board hook)."""
-        self.run(self._attach(card.dir, f"--card {shlex.quote(card.id)}"))
+        from the board hook). `empty`: without the first prompt that a review card has."""
+        self.run(self._attach(card.dir, f"--card {shlex.quote(card.id)}" + (" --empty" if empty else "")))

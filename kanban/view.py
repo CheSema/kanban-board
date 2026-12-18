@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
 from kanban.live import LiveRegistry
+from kanban.firstprompt import has_first_prompt
 from kanban.model import PRIORITIES, REVIEW_STAGES, SIDE_STAGES, WORK_STAGES, next_step, row_of
 from kanban import config
 from kanban.moves import (KIND_WEIGHT, backport_items, families_of, look_again, look_reason, my_move, session_move,
@@ -249,6 +250,8 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         "in_queue": any(s.state == "OPEN" and s.in_queue for s in statuses),
         "suggestion": None if sug is None else {"stage": sug[0], "reason": sug[1]},
         "sessions": current, "old_sessions": old, "updated": card.updated,
+        # A new session of the card starts with a first prompt (a review of a pull request).
+        "first_prompt": has_first_prompt(card),
         "dir": card.dir, "memory": card.memory, "body": card.body,
         "source": card.source, "source_label": source_label(card.source) if card.source else None,
         "summary": card.summary, "summary_updated": card.summary_updated, "summary_by": card.summary_by,
