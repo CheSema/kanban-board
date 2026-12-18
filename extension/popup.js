@@ -66,7 +66,6 @@ function statusRows(data) {
       h("span", {}, row.parts.map((p, i) => [i ? " · " : "",
         h("span", { class: p.tone || "" }, [p.pr, p.text].filter(Boolean).join(" "))])));
   }
-  if (card.left && card.left.text) rows.push(h("span", { class: "label" }, "Left"), h("span", {}, card.left.text));
   // The "my move" badge says whose turn it is; the row says what to do when the next step does not.
   if (data.move && data.move !== card.next_step) rows.push(h("span", { class: "label" }, "My move"), h("span", { class: "todo" }, data.move));
   return h("div", { class: "rows" }, rows);

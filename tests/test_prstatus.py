@@ -3,7 +3,7 @@ import subprocess
 import unittest
 
 from kanban.prstatus import (review_threads, PRStatus, PRStatusCache, has_security_label, is_pr_url, pr_left, pr_state_label,
-                             pr_status_rows, suggest, sync_pairs)
+                             suggest, sync_pairs)
 from tests.helpers import make_card, temp_paths
 
 PR1 = "https://github.com/example-org/app/pull/1"
@@ -314,49 +314,6 @@ class PRStatusTest(unittest.TestCase):
         self.assertEqual(pr_left(two, [self.status(bot_threads=1), self.status(url=PR2, human_threads=2)])["items"],
                          ["#1: answer 1 bot thread", "#2: answer 2 review threads"])
         self.assertIsNone(pr_left(card, [self.status(state="MERGED")]))
-
-    def rows(self, card, statuses):
-        """{label: [(pr tag, text, tone), ...]}"""
-        return {r["label"]: [(p["pr"], p["text"], p["tone"]) for p in r["parts"]] for r in pr_status_rows(card, statuses)}
-
-    def test_status_rows_of_one_pr(self):
-        card = make_card(stage="pr", links=[PR1])
-        self.assertEqual(self.rows(card, [self.status(checks="fail", checks_failed=4, checks_pending=2, bot_threads=1,
-                                                      human_threads=2, changes_by=["dave"])]),
-                         {"CI": [("", "4 failed, not judged, 2 running", "todo")],
-                          "Review": [("", "1 bot thread to answer", "todo"), ("", "2 review threads to answer", "todo"),
-                                     ("", "changes requested by dave", "todo")]})
-        judged = dict(stage="pr", links=[PR1], ci_note="05315 is flaky on master", ci_head="h:2")
-        failing = [self.status(checks="fail", checks_failed=2)]
-        rows = pr_status_rows(make_card(ci_verdict="unrelated", **judged), failing)
-        self.assertEqual((rows[0]["parts"][0]["text"], rows[0]["parts"][0]["tone"], rows[0]["parts"][0]["title"]),
-                         ("2 failed, unrelated", "done", "05315 is flaky on master"))
-        self.assertEqual(self.rows(make_card(ci_verdict="related", **judged), failing)["CI"],
-                         [("", "2 failed, related", "todo")])
-        self.assertEqual(self.rows(card, [self.status(checks="pending", checks_pending=4)]),
-                         {"CI": [("", "running, 4 of 10 left", "wait")], "Review": [("", "waiting for review", "wait")]})
-        self.assertEqual(self.rows(card, [self.status(review="APPROVED")]),
-                         {"CI": [("", "green", "done")], "Review": [("", "approved", "done")]})
-        self.assertEqual(self.rows(card, [self.status(review="APPROVED", open_threads=2)])["Review"],
-                         [("", "approved, 2 open discussions block merge", "wait")])
-        self.assertEqual(self.rows(card, [self.status(review="APPROVED", in_queue=True, queue_position=3)])["Review"],
-                         [("", "in merge queue (#3)", "done")])
-        self.assertEqual(self.rows(card, [self.status(bot_threads=None, human_threads=None)])["Review"],
-                         [("", "threads not read yet", "wait")])
-        self.assertEqual(self.rows(card, [self.status(checks="none")]), {"Review": [("", "waiting for review", "wait")]})
-        self.assertEqual(pr_status_rows(card, [self.status(state="MERGED")]), [])
-
-    def test_status_rows_name_each_pr_once_and_the_sync_pr(self):
-        public = "https://github.com/example-org/app/pull/100001"
-        sync = "https://github.com/example-org/app-private/pull/50001"
-        card = make_card(stage="pr", links=[public, sync, PR2])
-        rows = self.rows(card, [self.status(url=public, human_threads=2),
-                                self.status(url=sync, head_ref="sync/pr/100001", checks="fail", checks_failed=1),
-                                self.status(url=PR2, checks="pending", checks_pending=1)])
-        self.assertEqual(rows, {"CI": [("#2", "running, 1 of 10 left", "wait"), ("#100001", "green", "done"),
-                                       ("sync", "1 failed, not judged", "todo")],
-                                "Review": [("#2", "waiting for review", "wait"),
-                                           ("#100001", "2 review threads to answer", "todo")]})   # no review of a sync PR
 
     def test_suggest_between_pr_and_review_by_what_is_left(self):
         self.assertEqual(suggest(make_card(stage="pr", links=[PR1]), [self.status()]),

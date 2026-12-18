@@ -108,11 +108,6 @@ a.badge.source { color: var(--accent); border-color: var(--accent); text-decorat
 .linkedit label { color: var(--muted); font-size: 11px; }
 .linkedit input { width: 100%; }
 button.small { font-size: 11px; padding: 0 6px; margin-top: 4px; }
-.ci { font-size: 11px; margin: 2px 0; font-weight: 600; }
-.ci.running { color: var(--amber); }
-.ci.failed { color: var(--red); }
-.ci.failed.unrelated { color: var(--amber); }
-.ci.green { color: var(--green); }
 #activity { width: min(1100px, 96vw); }
 #activity th { text-align: left; font-size: 12px; color: var(--muted); padding: 2px 4px; }
 #activity td { vertical-align: top; }
@@ -191,10 +186,6 @@ button.small { font-size: 11px; padding: 0 6px; margin-top: 4px; }
 .cp-activity li { padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .cp-activity small { color: var(--muted); }
 .cp-sec details summary { cursor: pointer; color: var(--muted); margin-top: 6px; }
-.left { font-size: 12px; margin-top: 3px; }
-.left.todo { color: var(--red); }
-.left.wait { color: var(--muted); }
-.left.done { color: var(--green); }
 .card > .sessions { margin: 2px 0 3px; }
 .card > details.old { margin: 0 0 3px; }
 .cp-table tr.fam td { border-top: none; }

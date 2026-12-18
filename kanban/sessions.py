@@ -7,7 +7,6 @@ Files are read incrementally: only bytes added since the last refresh are parsed
 and a last line without a newline waits for the next refresh.
 """
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional

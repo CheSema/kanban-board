@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from kanban.model import DEFAULT_PRIORITY, CardError
+from kanban.model import CardError
 from kanban.store import ConflictError
 
 

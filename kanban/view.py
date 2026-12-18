@@ -12,7 +12,7 @@ from kanban import config
 from kanban.family import card_families
 from kanban.track import card_tracks
 from kanban.prstatus import (PRStatus, PRStatusCache, card_prs, failing_key, has_security_label, is_pr_url, pr_left, pr_ref, pr_state_label,
-                             pr_status_rows, suggest, sync_pairs)
+                             suggest, sync_pairs)
 from kanban.store import LoadResult
 
 RECENT = timedelta(days=14)

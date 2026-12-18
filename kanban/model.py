@@ -1,7 +1,7 @@
 """Card data model, stages and validation rules."""
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Optional
 

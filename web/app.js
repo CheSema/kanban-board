@@ -275,20 +275,6 @@ function linkified(text) {
   return parts;
 }
 
-// What is left for the user on the card's open PRs: red when the user must act, muted when only
-// waiting (CI running), green when nothing is left.
-function leftLine(card) {
-  const l = card.left;
-  if (!l) return null;
-  const cls = l.actionable.length ? "left todo" : (l.items.length ? "left wait" : "left done");
-  return h("div", { class: cls, title: l.items.join("\n") || l.text }, l.items.length ? `Left: ${l.text}` : l.text);
-}
-
-function ciLine(card) {
-  if (!card.ci) return null;
-  return h("div", { class: `ci ${card.ci.state}${card.ci.verdict ? " " + card.ci.verdict : ""}` }, card.ci.text);
-}
-
 // Text with its references made short and clickable: a GitHub URL or a long reference such as
 // "app-private#N" becomes its short form ("private#N"), any other URL its host name, a commit hash its
 // first 7 characters. Long references waste the narrow card (user, 2026-12-15).
@@ -394,21 +380,6 @@ function statusBlock(card, withNext = true, skip = []) {
       p.url ? refLink(p.url, p.text) : compactRefs(p.text, card))));   // a step with its own PR (sync, a backport) links to it
   }
   return rows.length ? h("div", { class: "status" }, rows) : null;
-}
-
-function openLinks(card) {
-  const items = [];
-  if (card.source && isWebUrl(card.source)) {
-    items.push(h("li", {}, h("a", { href: card.source, target: "_blank", rel: "noopener noreferrer" },
-      `source: ${card.source_label}`), h("small", {}, ` ${card.source}`)));
-  }
-  for (const l of card.links) {
-    if (!isWebUrl(l.url)) { items.push(h("li", {}, l.url)); continue; }
-    const pr = l.pr ? ` · ${l.pr.state.toLowerCase()} · checks ${l.pr.checks}${l.pr.review ? " · " + l.pr.review.toLowerCase() : ""}` : "";
-    items.push(h("li", {}, h("a", { href: l.url, target: "_blank", rel: "noopener noreferrer", class: prClass(l.pr) },
-      linkLabel(l.url)), h("small", {}, `${pr} ${l.url}`)));
-  }
-  return items.length ? h("ul", { class: "openlinks" }, items) : h("small", {}, "no links");
 }
 
 function sourceLink(card) {

@@ -434,64 +434,6 @@ def pr_left(card: Card, statuses: list) -> Optional[dict]:
     return {"items": items, "actionable": actionable, "commands": commands, "text": text}
 
 
-def pr_status_rows(card: Card, statuses: list) -> list:
-    """The card's status block for its open PRs: a "CI" row and a "Review" row, each
-    {"label", "parts": [{"pr", "text", "tone", "title"}]}. One part per fact; `pr` names the PR when the
-    card has several open ones ("sync" for a sync PR). tone: todo (the user must act), wait, done."""
-    pairs = sync_pairs(statuses)
-    open_prs = sorted((s for s in statuses if s.kind == "pr" and s.state == "OPEN"),
-                      key=lambda s: (_pr_number(pairs.get(s.url, s.url)), s.url in pairs))
-    if not open_prs:
-        return []
-    failing = [s for s in open_prs if s.checks == "fail"]
-    verdict = card.ci_verdict if failing and card.ci_verdict and card.ci_head == failing_key(failing) else None
-    ci, review = [], []
-    for s in open_prs:
-        sync = s.url in pairs
-        tag = "sync" if sync else (pr_ref(s.url) if len(open_prs) > 1 else "")
-
-        def part(text: str, tone: str, title: str = "") -> dict:
-            return {"pr": tag, "text": text, "tone": tone, "title": title}
-
-        if s.checks == "pending":
-            ci.append(part(f"running, {s.checks_pending} of {s.checks_total} left" if s.checks_total else "running", "wait"))
-        elif s.checks == "fail":
-            failed = f"{s.checks_failed} failed" if s.checks_failed else "failed"
-            running = f", {s.checks_pending} running" if s.checks_pending else ""
-            if verdict == "unrelated":
-                ci.append(part(f"{failed}, unrelated{running}", "done", card.ci_note or ""))
-            else:
-                ci.append(part(f"{failed}, {'related' if verdict == 'related' else 'not judged'}{running}", "todo",
-                               card.ci_note or "" if verdict else ""))
-        elif s.checks == "pass":
-            ci.append(part("green", "done"))
-        if s.in_queue:
-            review.append(part(pr_state_label(s), "done"))
-            continue
-        if s.bot_threads is None or s.human_threads is None:
-            if not sync:
-                review.append(part("threads not read yet", "wait"))
-            continue
-        todo = []
-        if s.bot_threads:
-            todo.append(part(_count(s.bot_threads, "bot thread") + " to answer", "todo"))
-        if s.human_threads:
-            todo.append(part(_count(s.human_threads, "review thread") + " to answer", "todo"))
-        if s.changes_by:
-            todo.append(part("changes requested by " + ", ".join(s.changes_by), "todo"))
-        if todo:
-            review += todo
-        elif not sync:   # nobody reviews a sync PR
-            blocking = s.open_threads or 0
-            if s.review == "APPROVED":
-                review.append(part(f"approved, {_count(blocking, 'open discussion')} block merge", "wait") if blocking
-                              else part("approved", "done"))
-            else:
-                review.append(part("waiting for review" + (f", {_count(blocking, 'open discussion')}" if blocking else ""),
-                                   "wait"))
-    return [{"label": label, "parts": parts} for label, parts in (("CI", ci), ("Review", review)) if parts]
-
-
 def pr_state_label(s: PRStatus) -> str:
     """One short state of a PR for the board: merged, in the merge queue, approved, blocked by open discussions."""
     if s.state != "OPEN":
