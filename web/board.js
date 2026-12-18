@@ -125,6 +125,13 @@ function cardEl(card, showSummary = true) {
     h("div", { class: "title" }, card.title),
     card.stage === "deferred" && card.deferred_until ? h("div", { class: "next" }, `until ${card.deferred_until}`) : null,
     statusBlock(card),
+    // A posted review whose author answered: "Looked" says the user saw it and has nothing to add now.
+    card.look_again ? h("button", { class: "looked", type: "button",
+      "data-help": `You saw it: ${card.look_again}. The card stops asking until the author answers again or pushes.`,
+      onclick: e => {
+        e.stopPropagation();
+        cardAct(card, "looked", {}).then(r => { if (r) toast(`${card.id}: marked as looked at; it waits for the next answer or push`); });
+      } }, "Looked") : null,
     showSummary ? summaryBlock(card, false) : null,
     relatedLinks(card),
     refreshLine(card),
