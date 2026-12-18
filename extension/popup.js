@@ -29,12 +29,13 @@ async function activeTab() {
 // A board page: the tab that already shows it comes to the front; else a new tab.
 async function openBoardPage(path) {
   const url = BOARD + path;
-  const tabs = await chrome.tabs.query({ url: BOARD + "/*" });
-  const tab = tabs.find(t => (t.url || "").split(/[?#]/)[0].replace(/\/$/, "") === url.replace(/\/$/, ""));
-  if (tab) {
+  try {
+    const tabs = await chrome.tabs.query({ url: BOARD + "/*" });
+    const tab = tabs.find(t => (t.url || "").split(/[?#]/)[0].replace(/\/$/, "") === url.replace(/\/$/, ""));
+    if (!tab) throw new Error("no tab shows this page");
     await chrome.tabs.update(tab.id, { active: true });
     await chrome.windows.update(tab.windowId, { focused: true });
-  } else {
+  } catch (e) {   // no such tab, or it closed in between
     await chrome.tabs.create({ url });
   }
   window.close();

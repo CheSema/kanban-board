@@ -13,14 +13,19 @@ async function updateBadge(tabId, url) {
       }
     } catch (e) { /* the board server is not running: no badge */ }
   }
-  await chrome.action.setBadgeText({ tabId, text });
-  if (text) await chrome.action.setBadgeBackgroundColor({ tabId, color });
+  try {
+    await chrome.action.setBadgeText({ tabId, text });
+    if (text) await chrome.action.setBadgeBackgroundColor({ tabId, color });
+  } catch (e) { /* the tab was closed while the board answered: nothing to mark */ }
 }
 
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   if (change.status === "complete" || change.url) updateBadge(tabId, tab.url);
 });
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  const tab = await chrome.tabs.get(tabId);
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch (e) { return; }   // the tab is gone already, or Chrome is moving it
   updateBadge(tabId, tab.url);
 });
