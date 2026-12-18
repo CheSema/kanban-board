@@ -79,6 +79,9 @@ The user: "I want to keep them doing if I close tab." Claude Code has this funct
 - `it2` finds a workgroup member only in the tab that it runs in, and it reads that tab from `TERM_SESSION_ID`. The board sets this variable for every call, so the call works from the hook of a background session.
 - The card shows what each session does: `working`, `waits for you`, or idle. A current session that waits for the user makes the card the user's move ("Answer the session"), unless the card is finished or put aside.
 - The board reads the session list at most once in 5 seconds. A failure shows in the error bar of the board, and the board works on without the states.
+- "Close" stops a background session (`claude stop`) and closes its tab. The conversation stays, and "Open session" continues it. The button is on the session line of the board card and of the card page; `board close <session>` does the same.
+- "Close sessions" in the header stops every background session that a card links (`board close --all`). It asks first and says how many sessions work now. A session that no card links, and a session in a plain tab, stay.
+- The tab command is `board attach ...; board detached`. When `claude attach` ends (the session stopped, or the user detached), `board detached` takes the tab off the record. So "Open session" never focuses a tab that shows only a shell.
 
 ### Session names and tab names
 
@@ -212,13 +215,15 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - 2026-12-17: The Terminal member. The user: "add on the upper iterm2 panel the tab with the terminal itself".
 - 2026-12-18: Sessions run in the background of Claude Code, not in `tmux`. The user: "use Claude Code background sessions, not tmux". Tested: a task went on after its tab was closed, a tab that runs `claude attach` joins the workgroup, and `claude --bg --resume` keeps the session ID. With `tmux` the tab would run `tmux`, not `claude`, and the hook would keep the ID of the first tab.
 - 2026-12-18: The tab starts the session, not the board server. Measured: a background session gets the environment of Claude Code's background service, which is the environment of the command that started the service. The server runs under `launchd` with a small environment; a tab runs a login shell.
+- 2026-12-18: "Close" and "Close sessions". The user: "we would need the buttons like close session if it runs in bg, also button close all sessions". "Close" does not remove the session from Claude Code's list (`claude rm`), because `rm` can delete the worktree of a session.
+- 2026-12-18: A member that is written to the settings while iTerm2 runs does not show until iTerm2 starts again. Seen with the Terminal member: it was in the settings for a day, and no tab had it, also not a tab that was opened after the change.
 
 ## Limits
 
 - Not verified by eye: that a member which shows its page does not load it again when only the fragment changes. If it does, a visible member flickers up to three times, and the passes go back to two.
 - iTerm2 has no signal for "the members are ready". The passes are a repair, not a proof.
 - The part of iTerm2 stays slow: about 3 seconds until the tab is in its workgroup, and a hidden member loads its page only at its first click.
-- With `--live`, iTerm2 can write its own copy of the settings back when it quits. Then run the script again.
+- With `--live`, iTerm2 does not use the change until it starts again, and it can write its own copy of the settings back when it quits. Then run the script again, with iTerm2 closed.
 - The script needs one browser member in the workgroup whose URL is a variable. It copies that member.
 - The address of the board in the member pages is fixed: `http://127.0.0.1:4747`. Another port of `board serve` does not change it.
 - The board cannot bring a session to the front when the session runs in a terminal without an iTerm2 session ID.

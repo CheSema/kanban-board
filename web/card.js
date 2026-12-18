@@ -299,6 +299,7 @@ function sessionsSection(card) {
       h("small", { title: s.id }, `${s.title || s.id.slice(0, 8)} · ${s.expired ? "expired" : ago(s.last_activity) + " ago"}`)),
     h("span", { class: "cp-sess-actions" },
       s.expired ? null : button("Open", () => act("open", { session_id: s.id }), { class: "small" }),
+      s.closable ? button("Close", () => closeSession(s), { class: "small", "data-help": CLOSE_HELP }) : null,
       button(current ? "Not current" : "Current", () => cardAct(card, current ? "retire" : "restore", { session_id: s.id }),
              { class: "small" }),
       button("Unlink", () => { if (confirm("Unlink this session?")) cardAct(card, "unlink", { session_id: s.id }); },

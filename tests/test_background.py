@@ -47,6 +47,9 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual(self.background(listing=[entry]).listing()[SID].state, "waits")
         self.assertEqual(self.background(listing=[dict(entry, state="done")]).listing()[SID].state, "idle")
         self.assertEqual(self.background(listing=[dict(entry, state="new word")]).listing()[SID].state, "")
+        # A session that was stopped and opened again is "working" for Claude Code, but its process is idle.
+        woken = dict(entry, state="working", status="idle")
+        self.assertEqual(self.background(listing=[woken]).listing()[SID].state, "idle")
 
     def test_start_runs_in_the_directory_and_finds_the_session_claude_made(self):
         b = self.background(started="Starting background service…\nbackgrounded · 12ab34cd · c1: fix\n")
@@ -72,6 +75,22 @@ class BackgroundTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.background().wake("/w", OTHER)
 
+    def test_stop_stops_a_background_session_once(self):
+        b = self.background()
+        self.assertTrue(b.stop(SID))
+        self.assertEqual(self.claude.calls[-1], (["stop", "12ab34cd"], None))
+        stopped = self.background(listing=[dict(LIST[0], state="stopped", status=None)])
+        self.assertFalse(stopped.stop(SID))                         # it was stopped: nothing to run
+        self.assertEqual([c[0][0] for c in self.claude.calls], ["agents"])
+        self.assertFalse(stopped.listing()[SID].closable)
+
+    def test_stop_refuses_a_session_in_a_plain_tab_and_an_unknown_one(self):
+        b = self.background()
+        for sid in (OTHER, "99999999-9999-4999-8999-999999999999"):
+            with self.assertRaises(ValueError):
+                b.stop(sid)
+        self.assertEqual([c[0][0] for c in self.claude.calls], ["agents", "agents"])
+
     def test_missing_claude_is_an_error(self):
         with self.assertRaises(ValueError):
             Background(find_claude=lambda: None, run=FakeClaude()).listing()
@@ -87,6 +106,14 @@ class TabsTest(unittest.TestCase):
         self.assertEqual(tabs.get(SID), "TAB-1")
         tabs.forget(SID, "TAB-1")
         self.assertEqual(tabs.get(SID), "")
+
+    def test_forget_tab_takes_the_tab_off_every_session(self):
+        tabs = Tabs(temp_paths(self))
+        tabs.forget_tab("TAB-1")             # nothing on record yet
+        tabs.set(SID, "TAB-1")
+        tabs.set(OTHER, "TAB-2")
+        tabs.forget_tab("TAB-1")
+        self.assertEqual((tabs.get(SID), tabs.get(OTHER)), ("", "TAB-2"))
 
     def test_not_a_session_id_is_refused(self):
         with self.assertRaises(ValueError):

@@ -169,6 +169,8 @@ def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, c
     iterm_session = _tab(deps.paths, env, session_id)
     if not iterm_session:
         return
+    if starting and ":" not in env.get("ITERM_SESSION_ID", ""):
+        return   # a background session: the tab that attaches to it starts the helper itself (attach.py)
     if card is None:
         found = card_for([c for c, _ in deps.store.load_all().cards], session_id)
         card = found[0] if found else None

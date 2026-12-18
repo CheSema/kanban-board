@@ -269,6 +269,13 @@ class HookTest(unittest.TestCase):
         self.assertEqual({p[0] for p in pages}, {"TAB-9"})
         self.assertEqual(len(pages), 6)
         self.assertEqual(names, [("TAB-9", "test-card: role 1")])
+        # At a session start the tab's own command starts the helper: the hook starts no second one.
+        later = []
+        self.deps.later = lambda iterm, sid: later.append(iterm)
+        hook.handle({"hook_event_name": "SessionStart", "session_id": A, "cwd": "/x", "source": "resume"}, {}, self.deps)
+        self.assertEqual(later, [])
+        self.run_event(hook_event_name="SessionStart", session_id=A, cwd="/x", source="resume")   # a plain tab
+        self.assertEqual(later, ["TAB-1"])
 
     def test_a_closed_tab_of_a_background_session_is_forgotten_quietly(self):
         import subprocess

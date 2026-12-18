@@ -301,13 +301,52 @@ class App:
                                 refresh=read_status(self.paths, self.clock),
                                 archived_sessions=self.store.archived_session_ids(), intake=self._intake_status(),
                                 backports=self.backports, syncs=self.syncs,
-                                states={sid: x.state for sid, x in listing.items()})
+                                states={sid: x.state for sid, x in listing.items()},
+                                closable=frozenset(sid for sid, x in listing.items() if x.closable))
+            # The background sessions of the board's cards, for "Close sessions".
+            mine = [listing[sid] for sid in self._linked_sessions(loaded) if sid in listing and listing[sid].closable]
+            result["background"] = {"total": len(mine), "working": sum(1 for x in mine if x.state == "working")}
             # What the board's own runs (summaries, task search) cost this month, for the status line.
             result["spend"] = activity.month_cost(self.paths, self.clock().astimezone())
             result["version"] = hashlib.sha1(f"{result['version']} {result['spend']['total']:.2f}".encode()).hexdigest()
             if listing_error:
                 result["errors"].append({"card": "", "message": f"session states: {listing_error}"})
             return result
+
+    @staticmethod
+    def _linked_sessions(loaded) -> set:
+        return {s.id for card, _ in loaded.cards for s in card.sessions}
+
+    def close_sessions(self, session_id: Optional[str] = None) -> int:
+        """Stop one background session, or every background session that a card links (None).
+        The conversations stay: "Open session" continues them. Returns how many were stopped."""
+        if self.background is None:
+            raise ValueError("this board cannot reach Claude Code's sessions")
+        if session_id is not None:
+            ids = [session_id]
+        else:
+            listing = self.sessions_listed(fresh=True)[0]
+            ids = sorted(sid for sid in self._linked_sessions(self.store.load_all())
+                         if sid in listing and listing[sid].closable)
+        stopped, failed = 0, []
+        tabs = Tabs(self.paths)
+        for sid in ids:
+            tab = tabs.get(sid)   # before the stop: the tab takes itself off the record when its session ends
+            try:
+                stopped += 1 if self.background.stop(sid) else 0
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                failed.append(f"{sid[:8]}: {e}")
+                continue
+            if tab:
+                try:
+                    self.launcher.close_tab(tab)   # it shows only a shell prompt now
+                except ValueError:
+                    pass                           # the user closed it before
+                tabs.forget(sid, tab)
+        self._listing = (float("-inf"), {}, "")   # the next board reads the list again
+        if failed:
+            raise ValueError(f"{stopped} closed, {len(failed)} not: " + "; ".join(failed))
+        return stopped
 
     LISTING_SECONDS = 5   # how long the board trusts one reading of Claude Code's session list
 
@@ -526,6 +565,10 @@ class App:
                     self.registry.release_launch(sid)
                 raise
             return {"ok": True, "result": result}
+        if action == "close":
+            # Stop a background session, or all of the board's cards ("all"). Nothing is lost: the
+            # conversation stays, and "Open session" continues it.
+            return {"ok": True, "count": self.close_sessions(None if p.get("all") else p["session_id"])}
         if action == "start":
             # The new tab starts the session in the background and links it to the card (attach.py):
             # Claude Code chooses the id of a background session, so the board cannot link it before.

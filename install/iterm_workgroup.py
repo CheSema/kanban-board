@@ -8,7 +8,7 @@ Run it once, from Terminal.app, with iTerm2 closed: iTerm2 writes its settings w
 change made while it runs would be lost.
 
   install/iterm_workgroup.py                       change iTerm2's settings (refuses while iTerm2 runs)
-  install/iterm_workgroup.py --live                change them while iTerm2 runs
+  install/iterm_workgroup.py --live                change them while iTerm2 runs (they show after its restart)
   install/iterm_workgroup.py --file in --out out   only transform a JSON file (for tests and a dry run)
 """
 import argparse
@@ -91,8 +91,8 @@ def main() -> int:
     ap.add_argument("--file", help="read the workgroups from this JSON file, not from iTerm2")
     ap.add_argument("--out", help="with --file: write the result here")
     ap.add_argument("--live", action="store_true",
-                    help="change the settings while iTerm2 runs (new tabs use them at once; iTerm2 may write "
-                         "its own copy back when it quits: then run this again)")
+                    help="change the settings while iTerm2 runs (iTerm2 uses them after its restart, and it may "
+                         "write its own copy back when it quits: then run this again with iTerm2 closed)")
     args = ap.parse_args()
     shell = os.environ.get("SHELL") or "/bin/zsh"
     try:

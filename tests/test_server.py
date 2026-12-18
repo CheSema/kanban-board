@@ -177,7 +177,8 @@ class ServerTest(unittest.TestCase):
     def test_board_json_shape(self):
         status, text = self.get("/api/board?kind=fix&priority=P1&q=test")
         board = json.loads(text)
-        self.assertEqual(set(board), {"version", "errors", "rows", "unlinked", "refresher", "my_move", "refs", "spend"})
+        self.assertEqual(set(board), {"version", "errors", "rows", "unlinked", "refresher", "my_move", "refs", "spend",
+                                      "background"})
         self.assertEqual(board["rows"][0]["columns"][1]["cards"][0]["id"], "test-card")
         mine = json.loads(self.get("/api/board?kind=fix&priority=P1&my_move=1&q=test")[1])
         self.assertEqual(mine["rows"][0]["columns"][1]["cards"], [])   # a backlog card is not the user's move

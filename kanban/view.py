@@ -112,7 +112,7 @@ def _status_rows(card, statuses: list, waiting, tracks: list = ()) -> list:
     return rows
 
 
-def _session_view(sid, link, sessions, live_ids, now, states=None):
+def _session_view(sid, link, sessions, live_ids, now, states=None, closable=frozenset()):
     info = sessions.get(sid)
     live = sid in live_ids
     last = info.last_activity if info else None
@@ -123,6 +123,7 @@ def _session_view(sid, link, sessions, live_ids, now, states=None):
         "live": live,
         # What Claude Code says the session does: "working", "waits" (for the user), "idle", or "".
         "state": (states or {}).get(sid, ""),
+        "closable": sid in closable,   # it is in the background and can be stopped
         "expired": info is None,
         "dimmed": bool(info) and not live and (now.timestamp() - last) > RECENT.total_seconds(),
         "last_activity": _iso(last) if last is not None else None,
@@ -192,14 +193,15 @@ def _ci_line(card, statuses: list):
 
 
 def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date, now: datetime,
-               refresh_cards: dict, security: bool = False, backports=None, syncs=None, states=None):
+               refresh_cards: dict, security: bool = False, backports=None, syncs=None, states=None,
+               closable=frozenset()):
     statuses = [s for s in (prs.cached(u) for u in card_prs(card)) if s is not None]
     families = families_of(card, prs, backports, syncs)
     members = {u for f in families for u in f["members"]}   # the card's own links that a family shows
     sug = suggest(card, statuses)
     current, old = [], []
     for link in card.sessions:
-        (current if link.current else old).append(_session_view(link.id, link, sessions, live_ids, now, states))
+        (current if link.current else old).append(_session_view(link.id, link, sessions, live_ids, now, states, closable))
     _sort_sessions(current)
     _sort_sessions(old)
     waiting = None
@@ -282,8 +284,10 @@ def _version(loaded, sessions, live_ids, prs, states=None) -> str:
 
 def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRStatusCache, filters: Filters,
           now: datetime, bad_lines: int = 0, refresh: dict = None, archived_sessions: frozenset = frozenset(),
-          intake: dict = None, backports=None, syncs=None, states: dict = None) -> dict:
-    """`states`: session id -> what Claude Code says the session does (background.py)."""
+          intake: dict = None, backports=None, syncs=None, states: dict = None,
+          closable: frozenset = frozenset()) -> dict:
+    """`states`: session id -> what Claude Code says the session does (background.py).
+    `closable`: the sessions that are in the background and can be stopped."""
     states = states or {}
     refresh_cards = (refresh or {}).get("cards", {})
     today = now.astimezone(timezone.utc).date()
@@ -333,7 +337,7 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
             out_cols.append({"stage": stage, "collapsed": stage == "deferred",
                              "count": f"{len(items)} / {total}" if filters.active else str(total),
                              "cards": [_card_view(c, m, sessions, live_ids, prs, today, now, refresh_cards,
-                                                  flags.get(c.id, False), backports, syncs, states)
+                                                  flags.get(c.id, False), backports, syncs, states, closable)
                                        for c, m in items]})
         out_rows.append({"row": row, "columns": out_cols})
 
@@ -349,7 +353,7 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
     recent.sort(key=lambda s: s.last_activity, reverse=True)
     for s in recent[:UNLINKED_MAX]:
         suggested = next((by_pr[u.rstrip("/")] for u in sorted(s.pr_urls) if u.rstrip("/") in by_pr), None)
-        unlinked.append({"session": _session_view(s.id, None, sessions, live_ids, now, states),
+        unlinked.append({"session": _session_view(s.id, None, sessions, live_ids, now, states, closable),
                          "suggested_card": suggested})
 
     moves.sort(key=lambda cm: cm[0].updated, reverse=True)

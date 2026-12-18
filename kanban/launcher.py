@@ -67,9 +67,15 @@ class Launcher:
         return [IT2, "tab", "new", "--window", target["id"], "--command", command]
 
     def _attach(self, cwd: str, what: str) -> list:
-        """A new tab that runs `board attach`: it starts or wakes the session, then attaches to it."""
+        """A new tab that runs `board attach`: it starts or wakes the session, then attaches to it.
+        When the tab shows the session no more (it detached, the session stopped), `board detached`
+        takes the tab off the record, so "Open session" does not focus a tab with only a shell."""
         go = f"cd {shlex.quote(cwd)} && " if cwd else ""
-        return self._tab(f"{go}exec {shlex.quote(BOARD)} attach {what}")
+        board = shlex.quote(BOARD)
+        return self._tab(f"{go}{board} attach {what}; {board} detached")
+
+    def close_tab(self, iterm_session: str) -> None:
+        self.run([IT2, "session", "close", "--force", "--session", iterm_session])
 
     def open_session(self, session_id: str, info: Optional[SessionInfo], live: Optional[LiveRecord],
                      is_live: bool, listed: Optional[Listed] = None, tab: str = "") -> str:

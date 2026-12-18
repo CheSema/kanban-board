@@ -37,6 +37,7 @@ def _parser() -> argparse.ArgumentParser:
                                       "session, then attaches this terminal to it")
     s.add_argument("session", nargs="?")
     s.add_argument("--card", help="start a new session for this card")
+    sub.add_parser("detached", help="internal: this tab shows its session no more")
     s = sub.add_parser("list", help="list cards")
     s.add_argument("--json", action="store_true")
     s.add_argument("--archived", action="store_true", help="list archived cards instead")
@@ -116,6 +117,9 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("what", nargs="?", default="", choices=["", "comments", "checks", "diff", "files", "run"])
     s = sub.add_parser("open", help="open a session in iTerm2")
     s.add_argument("session")
+    s = sub.add_parser("close", help="stop a background session (its conversation stays); prints how many stopped")
+    s.add_argument("session", nargs="?")
+    s.add_argument("--all", action="store_true", help="every background session that a card links")
     return ap
 
 
@@ -229,6 +233,10 @@ def _run(args, app) -> int:
         print(f"removed {app.registry.forget_stale()} stale live records")
     elif cmd == "open":
         print(app.act("open", {"session_id": args.session})["result"])
+    elif cmd == "close":
+        if bool(args.session) == args.all:
+            raise ValueError("close: give one session id, or --all")
+        print(app.act("close", {"all": True} if args.all else {"session_id": args.session})["count"])
     return 0
 
 
@@ -265,6 +273,13 @@ def main(argv=None, app=None) -> int:
         return 0
     if args.cmd == "attach":
         return _attach(args)
+    if args.cmd == "detached":
+        from kanban.background import Tabs
+        from kanban.paths import Paths
+        tab = os.environ.get("ITERM_SESSION_ID", "")
+        if ":" in tab:
+            Tabs(Paths.default()).forget_tab(tab.split(":", 1)[1])
+        return 0
     from kanban.app import App
     from kanban.background import Background
     from kanban.paths import Paths

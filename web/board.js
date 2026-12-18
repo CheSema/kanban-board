@@ -51,6 +51,8 @@ function sessionItem(s, card) {
     sessionDot(s),
     h("span", { class: "role" }, s.role || s.title || s.id.slice(0, 8)),
     sessionWord(s),
+    s.closable ? h("button", { type: "button", class: "sess-close", "data-help": CLOSE_HELP,
+                               onclick: e => { e.stopPropagation(); closeSession(s); } }, "×") : null,
     h("span", { class: "ago" }, s.expired ? "expired" : ago(s.last_activity)));
   if (!s.expired) {
     li.addEventListener("click", e => { e.stopPropagation(); act("open", { session_id: s.id }); });
@@ -528,6 +530,13 @@ document.getElementById("check-new").addEventListener("click", () =>
 document.getElementById("activity-open").addEventListener("click", () => { activityShown = ""; showActivity(); });
 document.getElementById("report-open").addEventListener("click", () => showReport());
 closeOnOutsideClick(document.getElementById("report"), () => document.getElementById("report").close());
+document.getElementById("close-sessions").addEventListener("click", () => {
+  const b = board.background || { total: 0, working: 0 };
+  if (!b.total) { toast("No card has a session in the background"); return; }
+  const working = b.working ? ` ${b.working} of them work${b.working === 1 ? "s" : ""} now and will stop.` : "";
+  if (!confirm(`Close ${b.total} background session${b.total === 1 ? "" : "s"}?${working}\nThe conversations are kept.`)) return;
+  act("close", { all: true }).then(r => { if (r) toast(`${r.count} session${r.count === 1 ? "" : "s"} closed`); });
+});
 document.getElementById("read-prs").addEventListener("click", () =>
   act("prs", {}).then(r => { if (r) toast("Reading every open PR and issue from GitHub; the board updates in about 15 seconds"); }));
 closeOnOutsideClick(document.getElementById("activity"), () => document.getElementById("activity").close());

@@ -79,6 +79,8 @@ button:hover { border-color: var(--accent); }
 .sess-state { font-size: 11px; white-space: nowrap; margin-left: 4px; }
 .sess-state.working { color: var(--accent); }
 .sess-state.waits { color: var(--amber); font-weight: 600; }
+.sess-close { border: 0; background: none; color: var(--muted); padding: 0 3px; font-size: 13px; line-height: 1; cursor: pointer; }
+.sess-close:hover { color: var(--red); }
 .sessions .role { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sessions .ago { color: var(--muted); font-size: 11px; }
 details.old { font-size: 11px; color: var(--muted); margin-top: 2px; }

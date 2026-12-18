@@ -99,6 +99,10 @@ class CliTest(unittest.TestCase):
         self.assertIn("no window", err)
         self.assertEqual(self.card("t").sessions, [])
 
+    def test_close_needs_one_session_or_all(self):
+        self.assertEqual(self.run_cli("close")[0], 1)
+        self.assertEqual(self.run_cli("close", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--all")[0], 1)
+
     def test_summary_and_source_commands(self):
         self.run_cli("new", "T", "--kind", "fix", "--id", "t")
         self.assertEqual(self.run_cli("source", "t", "https://github.com/example-org/app/issues/1")[0], 0)

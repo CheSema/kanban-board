@@ -40,6 +40,14 @@ function sessionDot(s) {
   const title = SESSION_STATE[s.state] || (s.live ? "open now" : (s.expired ? "expired" : "does not run"));
   return h("span", { class: "dot" + (s.state ? " " + s.state : (s.live ? " live" : "")), title });
 }
+// Stop a background session. Nothing is lost: "Open" continues the conversation.
+function closeSession(s) {
+  if (s.state === "working" && !confirm("This session works now. Close it and stop its work?")) return;
+  act("close", { session_id: s.id }).then(r => {
+    if (r) toast(r.count ? "Session closed. Its conversation is kept: Open continues it." : "The session was closed already.");
+  });
+}
+const CLOSE_HELP = "Close this session: it stops and frees its memory. The conversation is kept, and Open continues it.";
 function sessionWord(s) {
   return s.state === "waits" ? h("span", { class: "sess-state waits" }, "waits for you")
     : s.state === "working" ? h("span", { class: "sess-state working" }, "working") : null;

@@ -22,7 +22,8 @@ from kanban.paths import Paths
 
 STARTED_RE = re.compile(r"backgrounded · ([0-9a-f]{8})\b")
 # What the card shows for a session, from Claude Code's words for it.
-STATES = {"working": "working", "busy": "working", "blocked": "waits", "done": "idle", "idle": "idle"}
+STATES = {"working": "working", "busy": "working", "blocked": "waits", "done": "idle", "idle": "idle",
+          "stopped": "stopped"}
 
 
 def default_find_claude() -> Optional[str]:
@@ -48,7 +49,12 @@ class Listed:
     session_id: str
     background: bool
     short: str
-    state: str   # "working", "waits" (for the user), "idle", or "" when Claude Code does not say
+    state: str   # "working", "waits" (for the user), "idle", "stopped", or "" when Claude Code does not say
+
+    @property
+    def closable(self) -> bool:
+        """It is in the background and not stopped: `claude stop` has something to do."""
+        return self.background and self.state != "stopped"
 
 
 def _listed(entry: dict) -> Optional[Listed]:
@@ -58,8 +64,11 @@ def _listed(entry: dict) -> Optional[Listed]:
     background = entry.get("kind") == "background"
     # A background session has a state; a session in a plain tab has only busy or idle.
     word = entry.get("state") if background else entry.get("status")
+    state = STATES.get(word or "", "")
+    if background and state == "working" and entry.get("status") == "idle":
+        state = "idle"   # seen for a session that was stopped and opened again: no turn runs
     return Listed(session_id=sid, background=background, short=str(entry.get("id") or "") if background else "",
-                  state=STATES.get(word or "", ""))
+                  state=state)
 
 
 class Background:
@@ -108,6 +117,16 @@ class Background:
             raise ValueError(f"claude --bg --resume did not continue {session_id}: {out.strip()[:200]}")
         return listed
 
+    def stop(self, session_id: str) -> bool:
+        """Stop a background session. Its conversation stays: `wake` continues it. False: it was stopped."""
+        listed = self.listing().get(session_id)
+        if listed is None or not listed.background:
+            raise ValueError(f"session {session_id} is not in the background")
+        if not listed.closable:
+            return False
+        self.run([self._claude(), "stop", listed.short])
+        return True
+
 
 class Tabs:
     """The iTerm2 tab that is attached to a session: one small file per session, written by the tab
@@ -135,3 +154,14 @@ class Tabs:
         """The tab is gone. A newer tab of the same session stays."""
         if self.get(session_id) == iterm_session:
             self._file(session_id).unlink(missing_ok=True)
+
+    def forget_tab(self, iterm_session: str) -> None:
+        """The tab shows no session any more (it detached, or its session stopped)."""
+        if not self.dir.exists():
+            return
+        for path in self.dir.iterdir():
+            try:
+                if path.read_text(encoding="utf-8").strip() == iterm_session:
+                    path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue

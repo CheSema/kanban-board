@@ -127,7 +127,7 @@ The row above the chat in iTerm2 is the workgroup of the session's tab.
 It has a Terminal (a shell in the session's folder) and shows the pages of the card: Card, Source, PR, Files, CI, and Browser.
 Browser shows the source, else the PR, else the card page.
 
-- `install/iterm_workgroup.py` adds the members. Run it with iTerm2 closed, or with `--live`.
+- `install/iterm_workgroup.py` adds the members. Run it with iTerm2 closed. With `--live` the members show after the next start of iTerm2.
 - The hook sets the pages when a linked session starts or resumes and after `/task`.
 - At every prompt the hook sends only the pages that changed. So a new PR reaches its tabs, and a tab that you moved stays where it is.
 - A tab with nothing to show says so ("This card has no PR yet."). It takes the link that you paste. It goes to the page by itself when the card gets it.

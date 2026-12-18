@@ -35,12 +35,12 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(self.launcher.open_session(SID, INFO, None, True, IN_BACKGROUND, "TAB-GONE"), "attached")
         argv = self.calls[0]
         self.assertEqual(argv[:6], [IT2, "tab", "new", "--window", "w2", "--command"])
-        self.assertEqual(inner(argv), ["cd", "/Users/me/work/my dir", "&&", "exec", BOARD, "attach", SID])
+        self.assertEqual(inner(argv), ["cd", "/Users/me/work/my dir", "&&", BOARD, "attach", SID + ";", BOARD, "detached"])
 
     def test_background_session_without_a_tab_gets_a_new_tab(self):
         # It does not run (Claude Code put it to sleep): no live record, no tab. Attaching wakes it.
         self.assertEqual(self.launcher.open_session(SID, None, None, False, IN_BACKGROUND, ""), "attached")
-        self.assertEqual(inner(self.calls[0]), ["exec", BOARD, "attach", SID])
+        self.assertEqual(inner(self.calls[0]), [BOARD, "attach", SID + ";", BOARD, "detached"])
 
     def test_session_in_a_plain_tab_is_focused_not_resumed(self):
         self.assertEqual(self.launcher.open_session(SID, INFO, LIVE, True, IN_A_TAB), "focused")
@@ -53,7 +53,7 @@ class LauncherTest(unittest.TestCase):
 
     def test_closed_session_continues_in_the_background_from_its_cwd(self):
         self.assertEqual(self.launcher.open_session(SID, INFO, None, False), "resumed")
-        self.assertEqual(inner(self.calls[0]), ["cd", "/Users/me/work/my dir", "&&", "exec", BOARD, "attach", SID])
+        self.assertEqual(inner(self.calls[0]), ["cd", "/Users/me/work/my dir", "&&", BOARD, "attach", SID + ";", BOARD, "detached"])
 
     def test_non_uuid_session_rejected(self):
         with self.assertRaises(ValueError):
@@ -79,7 +79,7 @@ class LauncherTest(unittest.TestCase):
         card = make_card(id="c1", title="Bob's \"fix\"", dir="/w/my dir")
         self.launcher.new_session(card)
         # The tab starts the background session and links it; the name and the brief come from the card.
-        self.assertEqual(inner(self.calls[0]), ["cd", "/w/my dir", "&&", "exec", BOARD, "attach", "--card", "c1"])
+        self.assertEqual(inner(self.calls[0]), ["cd", "/w/my dir", "&&", BOARD, "attach", "--card", "c1;", BOARD, "detached"])
 
 
 if __name__ == "__main__":
@@ -132,7 +132,14 @@ class SessionListTest(unittest.TestCase):
                 test.reads.append(1)
                 if test.fail:
                     raise ValueError("claude not found")
-                return {SID: IN_BACKGROUND}
+                return dict(test.listing)
+
+            def stop(self, session_id):
+                if session_id == test.broken:
+                    raise ValueError("claude: no such session")
+                test.stopped.append(session_id)
+                return True
+        self.listing, self.stopped, self.broken = {SID: IN_BACKGROUND}, [], None
         self.app = App(self.paths, launcher=Launcher(run=self.calls.append, list_windows=lambda: [],
                                                      tab_exists=lambda tab: tab == "TAB-1"),
                        run_gh=lambda a: "{}", clock=lambda: datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc),
@@ -141,7 +148,7 @@ class SessionListTest(unittest.TestCase):
 
     def test_open_attaches_a_new_tab_then_focuses_the_tab_on_record(self):
         self.assertEqual(self.app.act("open", {"session_id": SID})["result"], "attached")
-        self.assertEqual(inner(self.calls[0])[-3:], [BOARD, "attach", SID])
+        self.assertEqual(inner(self.calls[0])[-5:-2], [BOARD, "attach", SID + ";"])
         self.tabs.set(SID, "TAB-1")                                   # what the tab does when it attaches
         self.app.registry.release_launch(SID)
         self.assertEqual(self.app.act("open", {"session_id": SID})["result"], "focused")
@@ -163,3 +170,55 @@ class SessionListTest(unittest.TestCase):
         from kanban.app import App
         board = App(self.paths, launcher=self.app.launcher, run_gh=lambda a: "{}").board()
         self.assertEqual(board["errors"], [])
+
+    def link(self, *session_ids):
+        from kanban.model import SessionLink
+        from tests.helpers import make_card
+        links = [SessionLink(id=sid, title="t", role="r", current=n == 0, linked="") for n, sid in enumerate(session_ids)]
+        self.app.store.save(make_card(id="c1", stage="code", sessions=links), None)
+
+    def test_close_stops_one_session_and_the_next_board_reads_the_list_again(self):
+        self.link(SID)
+        self.app.board()
+        self.assertEqual(self.app.act("close", {"session_id": SID}), {"ok": True, "count": 1})
+        self.assertEqual(self.stopped, [SID])
+        self.app.board()
+        self.assertEqual(len(self.reads), 2)
+        self.assertEqual(self.calls, [])                              # no tab on record: nothing to close
+
+    def test_close_also_closes_the_tab_that_showed_the_session(self):
+        self.link(SID)
+        self.tabs.set(SID, "TAB-1")
+        self.app.act("close", {"session_id": SID})
+        self.assertEqual(self.calls, [[IT2, "session", "close", "--force", "--session", "TAB-1"]])
+        self.assertEqual(self.tabs.get(SID), "")
+
+    def test_close_all_stops_the_background_sessions_of_the_cards_only(self):
+        old, tab, hand, stopped = (SID.replace("a", ch) for ch in "bcde")
+        self.listing = {SID: IN_BACKGROUND,
+                        old: Listed(session_id=old, background=True, short="b", state="working"),   # an old session of the card
+                        tab: Listed(session_id=tab, background=False, short="", state="idle"),      # in a plain tab
+                        hand: Listed(session_id=hand, background=True, short="d", state="waits"),   # no card links it
+                        stopped: Listed(session_id=stopped, background=True, short="e", state="stopped")}
+        self.link(SID, old, tab, stopped)
+        board = self.app.board()
+        self.assertEqual(board["background"], {"total": 2, "working": 1})
+        session, = [s for r in board["rows"] for c in r["columns"] for card in c["cards"] for s in card["sessions"]]
+        self.assertEqual((session["id"], session["closable"], session["state"]), (SID, True, "idle"))
+        self.assertEqual(self.app.act("close", {"all": True})["count"], 2)
+        self.assertEqual(sorted(self.stopped), sorted([SID, old]))
+
+    def test_close_all_goes_on_after_a_failure_and_reports_it(self):
+        other = SID.replace("a", "b")
+        self.listing[other] = Listed(session_id=other, background=True, short="b", state="idle")
+        self.link(SID, other)
+        self.broken = SID
+        with self.assertRaises(ValueError) as ctx:
+            self.app.act("close", {"all": True})
+        self.assertIn("1 closed, 1 not", str(ctx.exception))
+        self.assertEqual(self.stopped, [other])
+
+    def test_close_without_the_list_is_refused(self):
+        from kanban.app import App
+        with self.assertRaises(ValueError):
+            App(self.paths, launcher=self.app.launcher, run_gh=lambda a: "{}").act("close", {"all": True})
