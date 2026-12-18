@@ -205,6 +205,20 @@ class PRStatusTest(unittest.TestCase):
         s = c.cached(PR1)
         self.assertEqual((s.my_review, s.my_review_old, s.my_threads, s.my_answered), ("", False, None, None))
 
+    def test_the_title_of_a_pr_and_of_an_issue_is_read(self):
+        issue = "https://github.com/example-org/app/issues/3"
+
+        def gh(args):
+            self.gh_calls.append(args)
+            title = "Parts are lost after a restart" if args[0] == "issue" else "Keep the parts of a detached partition"
+            return json.dumps({"state": "OPEN", "title": title, "comments": [], "statusCheckRollup": []})
+        c = PRStatusCache(self.paths, run_gh=gh)
+        c.refresh_stale([PR1, issue], now=1.0)
+        self.assertEqual((c.cached(PR1).title, c.cached(issue).title),
+                         ("Keep the parts of a detached partition", "Parts are lost after a restart"))
+        self.assertTrue(all("title" in a[a.index("--json") + 1].split(",") for a in self.gh_calls))
+        self.assertEqual(PRStatus(url=PR1, state="OPEN", review="", checks="", fetched=0.0).title, "")   # read before
+
     def test_merge_queue_and_open_discussions_read(self):
         self.threads = threads_answer(author="me", queue_position=3, threads=[
             (False, "bob", "User", "me"),            # answered by the author: not left for the user, still open

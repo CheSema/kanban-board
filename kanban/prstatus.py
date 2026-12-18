@@ -68,6 +68,7 @@ class PRStatus:
     my_review_old: bool = False
     my_threads: Optional[int] = None      # None: not read, or the user's login is not known
     my_answered: Optional[int] = None
+    title: str = ""                       # the title on GitHub, for the work report
     labels: list = field(default_factory=list)   # PR labels, lower case
 
 
@@ -207,11 +208,11 @@ class PRStatusCache:
     def _read(self, url: str, now: float, threads_for) -> PRStatus:
         """One link from GitHub (raises on a failed or bad answer)."""
         if is_issue_url(url):
-            data = json.loads(self.run_gh(["issue", "view", url, "--json", "state,comments"]))
+            data = json.loads(self.run_gh(["issue", "view", url, "--json", "state,comments,title"]))
             return PRStatus(url=url, state=data.get("state", ""), review="", checks="", fetched=now,
-                            comments=len(data.get("comments") or []), kind="issue")
+                            comments=len(data.get("comments") or []), kind="issue", title=data.get("title") or "")
         data = json.loads(self.run_gh(["pr", "view", url, "--json",
-                                       "state,reviewDecision,statusCheckRollup,headRefOid,headRefName,"
+                                       "state,title,reviewDecision,statusCheckRollup,headRefOid,headRefName,"
                                        "comments,reviews,labels"]))
         threads = {}   # closed or merged, or not asked for: no review state to read
         if data.get("state") == "OPEN" and url in threads_for:
@@ -226,7 +227,7 @@ class PRStatusCache:
                         head=data.get("headRefOid") or "", comments=len(data.get("comments") or []),
                         reviews=len(data.get("reviews") or []), checks_total=total,
                         checks_pending=pending, checks_failed=failed,
-                        head_ref=data.get("headRefName") or "",
+                        head_ref=data.get("headRefName") or "", title=data.get("title") or "",
                         labels=[(l.get("name") or "").lower() for l in data.get("labels") or []],
                         **threads)
 
