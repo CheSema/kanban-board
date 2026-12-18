@@ -2,7 +2,7 @@ import json
 import subprocess
 import unittest
 
-from kanban.prstatus import (PRStatus, PRStatusCache, has_security_label, is_pr_url, pr_left, pr_state_label,
+from kanban.prstatus import (review_threads, PRStatus, PRStatusCache, has_security_label, is_pr_url, pr_left, pr_state_label,
                              pr_status_rows, suggest, sync_pairs)
 from tests.helpers import make_card, temp_paths
 
@@ -15,14 +15,17 @@ def gh_answer(state="OPEN", review="", checks=(), head_ref=""):
                        "headRefName": head_ref})
 
 
-def threads_answer(author="me", threads=(), latest=(), queue_position=None):
-    """GraphQL answer: threads are (resolved, opener login, opener type, last commenter login)."""
+def threads_answer(author="me", threads=(), latest=(), queue_position=None, head="H1", draft=False):
+    """GraphQL answer: threads are (resolved, opener login, opener type, last commenter login); latest
+    reviews are (login, state) or (login, state, the commit they are about)."""
+    reviews = [{"state": r[1], "author": {"__typename": "User", "login": r[0]},
+                "commit": {"oid": r[2] if len(r) > 2 else head}} for r in latest]
     return json.dumps({"data": {"repository": {"pullRequest": {
-        "author": {"login": author}, "isInMergeQueue": queue_position is not None,
+        "author": {"login": author}, "isInMergeQueue": queue_position is not None, "isDraft": draft, "headRefOid": head,
         "mergeQueueEntry": None if queue_position is None else {"position": queue_position, "state": "AWAITING_CHECKS"},
         "reviewThreads": {"nodes": [{"isResolved": r, "opener": {"nodes": [{"author": {"__typename": t, "login": o}}]},
                                      "latest": {"nodes": [{"author": {"login": l}}]}} for r, o, t, l in threads]},
-        "latestReviews": {"nodes": [{"state": s, "author": {"login": a}} for a, s in latest]}}}}})
+        "latestReviews": {"nodes": reviews}}}}})
 
 
 class PRStatusTest(unittest.TestCase):
@@ -161,6 +164,29 @@ class PRStatusTest(unittest.TestCase):
         self.assertEqual(args[:2], ["api", "graphql"])
         for value in ("owner=example-org", "name=app", "number=1"):
             self.assertIn(value, args)
+
+    def test_bot_verdict_and_whose_turn_it_is_after_an_answer(self):
+        self.threads = threads_answer(author="me", head="H2", draft=True, threads=[
+            (False, "review-bot", "User", "review-bot"),          # a bot finding: the author's turn
+            (False, "review-bot", "User", "me"),                  # answered: the bot's turn
+            (False, "bob", "User", "me"),                         # answered: the reviewer's turn
+            (False, "carol", "User", "carol"),                    # a question: the author's turn
+            (True, "bob", "User", "me")],
+            latest=[("review-bot", "APPROVED", "H1"), ("bob", "COMMENTED"), ("carol", "CHANGES_REQUESTED"), ("me", "COMMENTED")])
+        c = self.cache()
+        c.refresh_stale([PR1], now=1.0, threads_for={PR1})
+        s = c.cached(PR1)
+        self.assertEqual((s.bot_threads, s.bot_answered, s.human_threads, s.human_answered), (1, 1, 1, 1))
+        self.assertEqual((s.bot_review, s.human_reviewers, s.draft), ("approved_old", ["bob", "carol"], True))   # the bot approved a commit before the last push
+        verdict = lambda latest: review_threads(json.loads(threads_answer(head="H2", latest=latest)))["bot_review"]
+        self.assertEqual(verdict([("review-bot", "APPROVED", "H2")]), "approved")
+        self.assertEqual(verdict([("review-bot", "APPROVED", "H2"), ("lint[bot]", "COMMENTED")]), "approved")
+        self.assertEqual(verdict([("review-bot", "APPROVED", "H2"), ("lint[bot]", "CHANGES_REQUESTED")]), "changes")
+        self.assertEqual(verdict([("review-bot", "COMMENTED")]), "commented")
+        self.assertEqual(verdict([("review-bot", "DISMISSED"), ("bob", "APPROVED")]), "")        # no verdict of a bot
+        old = PRStatus(url=PR1, state="OPEN", review="", checks="pass", fetched=0.0)             # read before these fields
+        self.assertEqual((old.bot_review, old.bot_answered, old.human_answered, old.human_reviewers, old.draft),
+                         ("", None, None, [], False))
 
     def test_merge_queue_and_open_discussions_read(self):
         self.threads = threads_answer(author="me", queue_position=3, threads=[

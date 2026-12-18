@@ -24,11 +24,11 @@ TTL_SLOW = 3600       # links the caller marks slow (untriaged suggestions)
 FETCH_WORKERS = 8     # links read from GitHub at the same time
 THREADS_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) { author { login } isInMergeQueue mergeQueueEntry { position }"
+    " pullRequest(number: $number) { author { login } isDraft headRefOid isInMergeQueue mergeQueueEntry { position }"
     " reviewThreads(first: 100) { nodes { isResolved"
     " opener: comments(first: 1) { nodes { author { __typename login } } }"
     " latest: comments(last: 1) { nodes { author { login } } } } }"
-    " latestReviews(first: 50) { nodes { state author { login } } } } } }")
+    " latestReviews(first: 50) { nodes { state author { __typename login } commit { oid } } } } } }")
 
 
 @dataclass
@@ -55,6 +55,13 @@ class PRStatus:
     open_threads: Optional[int] = None    # all unresolved review threads: they block the merge
     in_queue: bool = False                # in the merge queue
     queue_position: Optional[int] = None
+    # The rounds of a review. bot_review: the verdict of the review bots: "approved" (the head commit),
+    # "approved_old" (a commit before the last push), "changes", "commented", "" (none).
+    bot_review: str = ""
+    bot_answered: Optional[int] = None    # unresolved bot threads that the PR author answered: the bot's turn
+    human_answered: Optional[int] = None  # unresolved human threads that the author answered: the reviewer's turn
+    human_reviewers: list = field(default_factory=list)   # the people who reviewed, whatever they said
+    draft: bool = False
     labels: list = field(default_factory=list)   # PR labels, lower case
 
 
@@ -106,25 +113,46 @@ def review_threads(answer: dict) -> dict:
     author, reviewers requesting changes, all open (unresolved) threads, and the merge queue.
 
     A thread waits for the author while it is unresolved and the author did not write its last
-    comment. Who opened the thread decides bot or human. Every unresolved thread blocks the merge."""
+    comment. Who opened the thread decides bot or human. Every unresolved thread blocks the merge.
+    Also the rounds of the review: the verdict of the review bots, the threads that the author answered
+    (the turn of the bot or of the reviewer), and the people who reviewed."""
     pr = answer["data"]["repository"]["pullRequest"]
     author = ((pr.get("author") or {}).get("login") or "").lower()
-    bot = human = unresolved = 0
+    bot = human = unresolved = bot_answered = human_answered = 0
     for t in pr["reviewThreads"]["nodes"]:
         if t.get("isResolved"):
             continue
         unresolved += 1
+        by_bot = _is_bot(_first_author(t.get("opener")))
         if (_first_author(t.get("latest")).get("login") or "").lower() == author:
-            continue
-        if _is_bot(_first_author(t.get("opener"))):
+            # The author wrote last: now it is the turn of whoever opened the thread.
+            bot_answered, human_answered = bot_answered + by_bot, human_answered + (not by_bot)
+        elif by_bot:
             bot += 1
         else:
             human += 1
-    changes = sorted({(r.get("author") or {}).get("login") or "" for r in pr["latestReviews"]["nodes"]
-                      if r.get("state") == "CHANGES_REQUESTED"} - {"", author})
+    reviews = [r for r in pr["latestReviews"]["nodes"] if (r.get("author") or {}).get("login")]
+    changes = sorted({r["author"]["login"] for r in reviews if r.get("state") == "CHANGES_REQUESTED"} - {author})
+    head = pr.get("headRefOid") or ""
+    verdicts = set()
+    for r in reviews:
+        if not _is_bot(r["author"]):
+            continue
+        state = r.get("state")
+        if state == "APPROVED":
+            on_head = not head or ((r.get("commit") or {}).get("oid") or head) == head
+            verdicts.add("approved" if on_head else "approved_old")
+        elif state in ("CHANGES_REQUESTED", "COMMENTED"):
+            verdicts.add("changes" if state == "CHANGES_REQUESTED" else "commented")
+    bot_review = next((v for v in ("changes", "approved", "approved_old", "commented") if v in verdicts), "")
+    people = sorted({r["author"]["login"] for r in reviews
+                     if not _is_bot(r["author"]) and r["author"]["login"].lower() != author
+                     and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED")})
     entry = pr.get("mergeQueueEntry") or {}
     return {"bot_threads": bot, "human_threads": human, "changes_by": changes, "open_threads": unresolved,
-            "in_queue": bool(pr.get("isInMergeQueue")), "queue_position": entry.get("position")}
+            "in_queue": bool(pr.get("isInMergeQueue")), "queue_position": entry.get("position"),
+            "bot_review": bot_review, "bot_answered": bot_answered, "human_answered": human_answered,
+            "human_reviewers": people, "draft": bool(pr.get("isDraft"))}
 
 
 class PRStatusCache:
