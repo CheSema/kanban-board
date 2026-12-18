@@ -219,9 +219,19 @@ function renderRefresher() {
     const when = new Date(i.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     text += ` · task search ${when}: ${i.created} new${i.errors.length ? " · " + i.errors.length + " errors" : ""}`;
   }
+  const spend = board.spend;
+  let cost = "";
+  if (spend) {
+    text += ` · this month $${spend.total.toFixed(2)}`;
+    const part = (kind, name) => spend.by[kind] ? `${name} $${spend.by[kind].cost.toFixed(2)} (${spend.by[kind].runs} runs)` : null;
+    const parts = [part("refresh", "summaries"), part("intake", "task search")].filter(Boolean);
+    cost = `\nThis month the runs of the board cost $${spend.total.toFixed(2)}, as Claude reports it`
+      + (parts.length ? `: ${parts.join(", ")}` : "") + "."
+      + (spend.since ? ` Counted since ${localStamp(spend.since)}.` : "");
+  }
   el.textContent = text;
   el.classList.toggle("paused", !!r.paused);
-  el.dataset.help = SUMMARIES_HELP + (i && i.errors.length ? "\nErrors of the last task search:\n" + i.errors.join("\n") : "");
+  el.dataset.help = SUMMARIES_HELP + cost + (i && i.errors.length ? "\nErrors of the last task search:\n" + i.errors.join("\n") : "");
 }
 
 function renderMyMove() {

@@ -1,4 +1,5 @@
 """The board's single entry for reading and changing it; used by the CLI, the server and the TUI."""
+import hashlib
 import json
 import os
 import re
@@ -9,7 +10,7 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Callable, Optional
 
-from kanban import actions, config, intake, journal, newcard, report, view
+from kanban import actions, activity, config, intake, journal, newcard, report, view
 from kanban.backports import BackportCache
 from kanban.family import SyncCache, card_families
 from kanban.fsutil import atomic_write
@@ -290,10 +291,14 @@ class App:
         with self._lock:
             sessions = self.index.refresh()
             loaded = self.store.load_all()
-            return view.build(loaded, sessions, self.registry, self.prs, filters, self.clock(), self.index.bad_lines,
-                              refresh=read_status(self.paths, self.clock),
-                              archived_sessions=self.store.archived_session_ids(), intake=self._intake_status(),
-                              backports=self.backports, syncs=self.syncs)
+            result = view.build(loaded, sessions, self.registry, self.prs, filters, self.clock(), self.index.bad_lines,
+                                refresh=read_status(self.paths, self.clock),
+                                archived_sessions=self.store.archived_session_ids(), intake=self._intake_status(),
+                                backports=self.backports, syncs=self.syncs)
+            # What the board's own runs (summaries, task search) cost this month, for the status line.
+            result["spend"] = activity.month_cost(self.paths, self.clock().astimezone())
+            result["version"] = hashlib.sha1(f"{result['version']} {result['spend']['total']:.2f}".encode()).hexdigest()
+            return result
 
     def _writer(self):
         """Who writes, and since when a refresh run must not overwrite others' changes."""

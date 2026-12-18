@@ -1,4 +1,5 @@
 import json
+import time
 import threading
 import unittest
 import urllib.error
@@ -126,6 +127,16 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.post({"action": "unwait", "card": "test-card"},
                                    origin=f"chrome-extension://{EXTENSION_ID}")[0], 403)      # no token
 
+    def test_the_board_tells_what_its_own_runs_cost_this_month(self):
+        from kanban import activity
+        before = json.loads(self.get("/api/board")[1])
+        self.assertEqual((before["spend"]["total"], before["spend"]["by"]), (0.0, {}))
+        activity.record(self.paths, {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "what": "refresh",
+                                     "card": "test-card", "result": "ok", "detail": "", "cost": 0.07, "reason": ""})
+        after = json.loads(self.get("/api/board")[1])
+        self.assertEqual((round(after["spend"]["total"], 2), after["spend"]["by"]["refresh"]["runs"]), (0.07, 1))
+        self.assertNotEqual(after["version"], before["version"])        # the page shows the new total
+
     def test_activity_endpoint(self):
         from kanban import activity
         activity.record(self.paths, {"time": "2026-12-14T09:00:00Z", "what": "intake", "card": None, "result": "ok",
@@ -166,7 +177,7 @@ class ServerTest(unittest.TestCase):
     def test_board_json_shape(self):
         status, text = self.get("/api/board?kind=fix&priority=P1&q=test")
         board = json.loads(text)
-        self.assertEqual(set(board), {"version", "errors", "rows", "unlinked", "refresher", "my_move", "refs"})
+        self.assertEqual(set(board), {"version", "errors", "rows", "unlinked", "refresher", "my_move", "refs", "spend"})
         self.assertEqual(board["rows"][0]["columns"][1]["cards"][0]["id"], "test-card")
         mine = json.loads(self.get("/api/board?kind=fix&priority=P1&my_move=1&q=test")[1])
         self.assertEqual(mine["rows"][0]["columns"][1]["cards"], [])   # a backlog card is not the user's move

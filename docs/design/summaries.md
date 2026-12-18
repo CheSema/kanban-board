@@ -66,7 +66,9 @@ A card where nothing changed gets no run, however old its summary is.
 A card in `new` gets a first summary. Later it gets a run only at a pass, and only when its PR or issue changed.
 Slack links cannot be watched. A card whose only source is a Slack thread gets a run on request or when something else changes.
 
-### Limits
+#- 2026-12-18: The status line shows what the board's own runs cost this month (user: "add how much this board spend ... in this month").
+
+## Limits
 
 | Limit | Value |
 |---|---|
@@ -192,6 +194,14 @@ A line has the time, the kind of run, the card, the result, the detail, the cost
 The file keeps the last 200 lines.
 The "Activity log" button of the page shows the last 20 runs, newest first, with the controls above. `board activity` prints the same list.
 The card page shows the recent runs of its card.
+
+### The cost of a month
+
+The Activity log keeps only its last 200 lines, so the cost of the runs is also counted per month in `cache/costs.json` (`kanban/activity.py`).
+For each month it holds the time of the first run counted and, for each kind of run (summaries, task search, review search), the count of runs and their cost.
+The month is the one of the user's time zone. The cost is what the run reported.
+The first count takes what the Activity log still holds; runs that left the log before are not counted.
+The status line of the board ends with "this month $N". Its help box gives the parts and the time since when the count runs.
 
 ## Decisions
 
