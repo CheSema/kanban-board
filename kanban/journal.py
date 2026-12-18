@@ -10,22 +10,12 @@ import fcntl
 import json
 from typing import Optional
 
+from kanban.model import next_step
 from kanban.paths import Paths
 
 
 def _file(paths: Paths):
     return paths.board_home / "journal.jsonl"
-
-
-def _next_step(body: str) -> str:
-    for line in (body or "").splitlines():
-        line = line.strip()
-        if line:
-            for prefix in ("- [ ] ", "- [x] ", "- [X] "):
-                if line.startswith(prefix):
-                    return line[len(prefix):]
-            return line
-    return ""
 
 
 def card_events(old, new) -> list:
@@ -57,8 +47,8 @@ def card_events(old, new) -> list:
         events.append({"what": "source", "url": new.source})
     if new.waiting_for != old.waiting_for:
         events.append({"what": "waiting", "text": new.waiting_for})
-    if _next_step(new.body) != _next_step(old.body) and _next_step(new.body):
-        events.append({"what": "next", "text": _next_step(new.body)})
+    if next_step(new.body) != next_step(old.body) and next_step(new.body):
+        events.append({"what": "next", "text": next_step(new.body)})
     return events
 
 

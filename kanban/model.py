@@ -87,6 +87,18 @@ def row_stages(kind: str) -> tuple:
     return REVIEW_STAGES if row_of(kind) == "review" else WORK_STAGES
 
 
+def next_step(body: str) -> str:
+    """The next step of a card: the first line of its body with text (a list item without its box)."""
+    for line in (body or "").splitlines():
+        line = line.strip()
+        if line:
+            for prefix in ("- [ ] ", "- [x] ", "- [X] "):
+                if line.startswith(prefix):
+                    return line[len(prefix):]
+            return line
+    return ""
+
+
 def stages_of(kind: str) -> tuple:
     return row_stages(kind) + SIDE_STAGES
 

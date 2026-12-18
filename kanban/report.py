@@ -12,7 +12,7 @@ from kanban.model import PRIORITIES
 from kanban.paths import Paths
 from kanban.prstatus import pr_ref
 from kanban.store import Store
-from kanban.view import source_label
+from kanban.refs import source_label
 
 OWN = ("session", "web")   # the user and their sessions
 

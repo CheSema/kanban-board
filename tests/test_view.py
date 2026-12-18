@@ -253,7 +253,7 @@ class ViewTest(unittest.TestCase):
             self.assertEqual((c["summary"], c["summary_by"], c["summary_stale"]), ("Где мы\nnext", "refresher", False))
 
     def test_source_label_not_spoofed_by_lookalike_host(self):
-        from kanban.view import source_label
+        from kanban.refs import source_label
         self.assertEqual(source_label("https://evilslack.com/archives/x"), "evilslack.com")
         self.assertEqual(source_label("https://slack.com/x"), "Slack")
         self.assertEqual(source_label("https://example.slack.com/archives/x"), "Slack")
