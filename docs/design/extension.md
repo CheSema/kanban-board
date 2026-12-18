@@ -55,7 +55,8 @@ The background worker sets the badge of a tab when the tab loads or becomes acti
 For a page with a card the popup shows:
 
 - The card ID, the kind, the priority, the stage, and "my move" when the move is the user's.
-- The title, the next step, the status rows of the card (the tracks, "Blocked", "Waiting"), and the user's move when it is not the next step.
+- The title, the source as a link, the next step, the status rows of the card (the tracks, "Blocked", "Waiting"), and the user's move when it is not the next step.
+- In a track, the label opens the PR, and a step with its own PR (the sync PR, a backport) opens that PR. The links open in a new tab.
 - "Looked", on a review that says "look again": the user saw the answers; the card waits for the next answer or push (see `prs.md`).
 - "Open card": the card page. A tab that shows it already comes to the front.
 - "Refresh": a new summary run.

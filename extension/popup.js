@@ -59,13 +59,25 @@ function closeIfDone(result) {
   if (result) window.close();
 }
 
+// A link that opens in a new tab of the browser (the popup closes).
+function pageLink(url, text, cls) {
+  return h("a", { href: url, class: cls || null, title: url,
+    onclick: e => { e.preventDefault(); chrome.tabs.create({ url }); } }, text);
+}
+
 function statusRows(data) {
   const card = data.card, rows = [];
+  if (card.source && /^https?:/.test(card.source)) {
+    rows.push(h("span", { class: "label" }, "Source"), h("span", {}, pageLink(card.source, card.source_label || card.source)));
+  }
   if (card.next_step) rows.push(h("span", { class: "label" }, "Next"), h("span", { class: "next" }, card.next_step));
   for (const row of card.status || []) {
-    rows.push(h("span", { class: "label" }, row.label),
-      h("span", {}, row.parts.map((p, i) => [i ? " · " : "",
-        h("span", { class: p.tone || "" }, [p.pr, p.text].filter(Boolean).join(" "))])));
+    // The row of a PR: its label opens the PR; a step with its own PR (the sync PR, a backport) opens that one.
+    rows.push(h("span", { class: "label" }, row.url ? pageLink(row.url, row.label) : row.label),
+      h("span", {}, row.parts.map((p, i) => {
+        const text = [p.pr, p.text].filter(Boolean).join(" ");
+        return [i ? " · " : "", p.url ? pageLink(p.url, text, p.tone || "") : h("span", { class: p.tone || "" }, text)];
+      })));
   }
   // The "my move" badge says whose turn it is; the row says what to do when the next step does not.
   if (data.move && data.move !== card.next_step) rows.push(h("span", { class: "label" }, "My move"), h("span", { class: "todo" }, data.move));

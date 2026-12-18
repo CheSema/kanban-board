@@ -12,6 +12,10 @@ header a { font-weight: 700; color: var(--fg); text-decoration: none; }
 .title { font-weight: 600; margin: 2px 0 6px; }
 .rows { display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; margin-bottom: 8px; }
 .label { color: var(--muted); font-size: 12px; }
+.rows a { text-decoration: underline dotted; cursor: pointer; }
+.rows a:not(.todo):not(.wait):not(.done):not(.off) { color: var(--accent); }
+.label a { color: var(--muted) !important; }
+.off { color: var(--muted); }
 .todo { color: var(--red); } .wait { color: var(--amber); } .done { color: var(--green); }
 .next { font-weight: 600; }
 .buttons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
