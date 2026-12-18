@@ -23,8 +23,8 @@ class FakeBackground:
     def listing(self):
         return self.known
 
-    def start(self, cwd, name):
-        self.calls.append(("start", cwd, name))
+    def start(self, cwd, name, prompt=None):
+        self.calls.append(("start", cwd, name) + ((prompt,) if prompt else ()))
         return self.listed
 
     def wake(self, cwd, session_id):
@@ -52,6 +52,25 @@ class AttachTest(unittest.TestCase):
         self.assertEqual(Tabs(self.paths).get(SID), "TAB-1")                  # the session's tab is on record
         self.assertEqual(self.later, [("TAB-1", SID)])                        # the helper fills the tab's members
         self.assertEqual(self.ran, [("/x/claude", ["/x/claude", "attach", "12ab34cd"])])
+
+    def test_review_card_starts_with_the_review_prompt(self):
+        pr = "https://github.com/example-org/app/pull/7"
+        self.store.save(make_card(id="rev-7", kind="review", stage="to-review", title="Add retries", source=pr), None)
+        b = FakeBackground()
+        self.run_attach(b, card_id="rev-7")
+        (what, _, name, prompt), = b.calls
+        self.assertEqual((what, name), ("start", "rev-7: Add retries"))
+        self.assertTrue(prompt.startswith(f"Help me review {pr}."))
+        self.assertEqual(self.store.load("rev-7")[0].sessions[0].id, SID)
+
+    def test_a_broken_review_prompt_starts_nothing(self):
+        (self.paths.board_home / "review-prompt.md").write_text("no place for the link", encoding="utf-8")
+        self.store.save(make_card(id="rev-7", kind="review", stage="to-review",
+                                  source="https://github.com/example-org/app/pull/7"), None)
+        b = FakeBackground()
+        with self.assertRaises(ValueError):
+            self.run_attach(b, card_id="rev-7")
+        self.assertEqual((b.calls, self.ran, self.store.load("rev-7")[0].sessions), ([], [], []))
 
     def test_session_in_the_background_is_attached_as_it_is(self):
         b = FakeBackground(listing={SID: Listed(session_id=SID, background=True, short="12ab34cd", state="working")})

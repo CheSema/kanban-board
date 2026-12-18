@@ -83,6 +83,17 @@ The user: "I want to keep them doing if I close tab." Claude Code has this funct
 - "Close sessions" in the header stops every background session that a card links (`board close --all`). It asks first and says how many sessions work now. A session that no card links, and a session in a plain tab, stay.
 - The tab command is `board attach ...; board detached`. When `claude attach` ends (the session stopped, or the user detached), `board detached` takes the tab off the record. So "Open session" never focuses a tab that shows only a shell.
 
+### The first prompt of a review session
+
+The user starts every review with the same requests: collect the context, check the motivation and the design, explain with schemas, review the code, discuss the findings as drafts. A short first prompt ("lets review this pr") needed these as follow-up prompts.
+
+- A new session of a review card starts with this text as its first prompt (`kanban/firstprompt.py`). The session works at once, and the tab shows the result when the user looks at it.
+- The text is `review-prompt.md` in the board home. Without the file the default `kanban/review_prompt.md` is used.
+- `{pr}` in the text is the source link of the card. Nothing else of the card goes into the text: the title, the body and the summary can hold text from GitHub.
+- A card without a pull request as its source gets no first prompt, and no work card gets one. "Open session" on an existing session adds nothing.
+- An own text without `{pr}`, or one that starts with `-`, is an error in the tab. The board does not fall back to the default.
+- `claude --bg <prompt>` adds what it reads from a pipe to the prompt. So the board gives Claude no input.
+
 ### Session names and tab names
 
 A linked session is named `<card-id>: <role>`, for example `inc1001-example: investigate` (`kanban/naming.py`).
@@ -217,6 +228,7 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - 2026-12-18: The tab starts the session, not the board server. Measured: a background session gets the environment of Claude Code's background service, which is the environment of the command that started the service. The server runs under `launchd` with a small environment; a tab runs a login shell.
 - 2026-12-18: "Close" and "Close sessions". The user: "we would need the buttons like close session if it runs in bg, also button close all sessions". "Close" does not remove the session from Claude Code's list (`claude rm`), because `rm` can delete the worktree of a session.
 - 2026-12-18: A member that is written to the settings while iTerm2 runs does not show until iTerm2 starts again. Seen with the Terminal member: it was in the settings for a day, and no tab had it, also not a tab that was opened after the change.
+- 2026-12-18: The first prompt of a review session. The user: "when opening a session for a review such a prompt is injected as the first". The text comes from the first prompts of the user's own review sessions.
 
 ## Limits
 
@@ -230,4 +242,6 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - The environment of a background session is the one of Claude Code's background service. When another program starts the service first, the sessions get that environment. A session keeps the `TERM_SESSION_ID` of the tab that started the service, so an `it2 --peer-name` call from inside a session can address the wrong tab.
 - Not tested: a session after a restart of the Mac, and two tabs attached to one session.
 - "Waits for you" is Claude Code's state `blocked`. A new session without a first prompt has it too.
+- Every new session of a review card costs one review turn, also when the user wanted an empty session.
+- The first prompt can run before the card links the session. Then the card brief comes with the second prompt.
 - All sessions run on the Mac. Sessions on other hosts are not in scope.

@@ -36,7 +36,9 @@ def default_find_claude() -> Optional[str]:
 
 def run_claude(argv: list, cwd: Optional[str] = None) -> str:
     try:
-        return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=60, cwd=cwd).stdout
+        # No input: `claude --bg <prompt>` adds what it reads from a pipe to the prompt.
+        return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=60, cwd=cwd,
+                              stdin=subprocess.DEVNULL).stdout
     except subprocess.CalledProcessError as e:
         message = (e.stderr or e.stdout or "").strip() or f"exit status {e.returncode}"
         raise ValueError(f"claude: {message}") from None
@@ -97,9 +99,10 @@ class Background:
                 found[listed.session_id] = listed
         return found
 
-    def start(self, cwd: str, name: str) -> Listed:
-        """Start a new background session in `cwd`. Claude Code chooses its id."""
-        out = self.run([self._claude(), "--bg", "-n", name], cwd)
+    def start(self, cwd: str, name: str, prompt: Optional[str] = None) -> Listed:
+        """Start a new background session in `cwd`. Claude Code chooses its id. With a prompt the
+        session starts to work at once; without one it waits for the user."""
+        out = self.run([self._claude(), "--bg", "-n", name] + ([prompt] if prompt else []), cwd)
         m = STARTED_RE.search(out)
         if not m:
             raise ValueError(f"claude --bg did not report a session: {out.strip()[:200]}")

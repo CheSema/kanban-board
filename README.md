@@ -56,6 +56,7 @@ These files are not in this repository. They live in the board home (`~/.orch/br
   - the branch patterns of sync PRs and backports (`sync_head`, `sync_repo`, `backport_head`);
   - the CI report pages and the default folder.
 - `review-interests.json`: your GitHub login and the component labels of the reviews that you want suggested.
+- `review-prompt.md`: the first prompt of a new session of a review card; `{pr}` is the link of the pull request. Without the file the board uses `kanban/review_prompt.md`.
 - `intake-identity.json`: `{"slack_user": "<your Slack member ID>", "name": "<your first name>"}`, for the daily intake from Slack.
 
 ## Daily use

@@ -56,6 +56,12 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual(b.start("/w", "c1: fix").session_id, SID)
         self.assertEqual(self.claude.calls[0], (["--bg", "-n", "c1: fix"], "/w"))
 
+    def test_start_with_a_prompt_gives_it_to_claude_as_the_first_prompt(self):
+        b = self.background()
+        b.start("/w", "rev-7: review", "Help me review the PR.\n\n1. Collect the context.")
+        self.assertEqual(self.claude.calls[0],
+                         (["--bg", "-n", "rev-7: review", "Help me review the PR.\n\n1. Collect the context."], "/w"))
+
     def test_start_fails_when_claude_reports_no_session(self):
         with self.assertRaises(ValueError) as ctx:
             self.background(started="error: not logged in\n").start("/w", "n")
@@ -90,6 +96,22 @@ class BackgroundTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 b.stop(sid)
         self.assertEqual([c[0][0] for c in self.claude.calls], ["agents", "agents"])
+
+    def test_claude_gets_no_input_of_the_caller(self):
+        # `claude --bg <prompt>` adds piped input to the prompt: the text of a caller's pipe must not get there.
+        import os
+        import subprocess
+        import sys
+        from kanban.background import run_claude
+        read, write = os.pipe()
+        os.write(write, b"text of the caller")
+        os.close(write)
+        code = "import sys; from kanban.background import run_claude; print(repr(run_claude(['/bin/cat'])))"
+        out = subprocess.run([sys.executable, "-c", code], stdin=read, capture_output=True, text=True,
+                             cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        os.close(read)
+        self.assertEqual(out.stdout.strip(), "''")
+        self.assertEqual(run_claude(["/bin/echo", "x"]), "x\n")
 
     def test_missing_claude_is_an_error(self):
         with self.assertRaises(ValueError):

@@ -2,6 +2,7 @@
 
 It starts a background session for a card, or wakes a session that does not run, and then becomes
 `claude attach`. The session is not a child of the tab: it goes on when the tab closes.
+A new session of a review card starts with a first prompt (firstprompt.py): it works at once.
 
 The tab does this, not the board server, because a background session gets the environment of the
 command that started Claude Code's background service: a tab runs a login shell, the server does not.
@@ -15,6 +16,7 @@ from typing import Callable, Mapping, Optional
 
 from kanban import actions
 from kanban.background import Background, Listed, Tabs
+from kanban.firstprompt import first_prompt
 from kanban.naming import session_name
 from kanban.paths import Paths
 from kanban.store import ConflictError, Store
@@ -36,7 +38,7 @@ def prepare(paths: Paths, background: Background, cwd: str, session_id: Optional
     if card_id:
         store = Store(paths)
         card = store.load(card_id)[0]
-        listed = background.start(card.dir, session_name(card.id, card.title))
+        listed = background.start(card.dir, session_name(card.id, card.title), first_prompt(paths, card))
         _link(store, card_id, listed.session_id, now or datetime.now(timezone.utc))
         return listed
     if not session_id:
