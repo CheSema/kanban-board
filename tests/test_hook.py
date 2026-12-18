@@ -254,6 +254,51 @@ class HookTest(unittest.TestCase):
         self.deps.show_page = lambda iterm, peer, variable, url: pages.append((iterm, peer, variable, url))
         return pages
 
+    def test_background_session_uses_the_tab_that_attached_to_it(self):
+        # A background session has no tab in its environment: the tab wrote its id down when it attached.
+        from kanban.background import Tabs
+        self.store.save(make_card(source="https://github.com/example-org/app/issues/1",
+                                  sessions=[make_session(1, id=A)]), None)
+        pages, names = self.shown(), []
+        self.deps.name_tab = lambda iterm, name: names.append((iterm, name))
+        event = {"hook_event_name": "UserPromptSubmit", "session_id": A, "prompt": "/task test-card"}
+        hook.handle(event, {}, self.deps)
+        self.assertEqual((pages, names), ([], []))                 # no tab is attached: nothing to set
+        Tabs(self.paths).set(A, "TAB-9")
+        hook.handle(event, {}, self.deps)
+        self.assertEqual({p[0] for p in pages}, {"TAB-9"})
+        self.assertEqual(len(pages), 6)
+        self.assertEqual(names, [("TAB-9", "test-card: role 1")])
+
+    def test_a_closed_tab_of_a_background_session_is_forgotten_quietly(self):
+        import subprocess
+        from kanban.background import Tabs
+        self.store.save(make_card(sessions=[make_session(1, id=A)]), None)
+        Tabs(self.paths).set(A, "TAB-9")
+        calls = []
+
+        def show(iterm, peer, variable, url):
+            calls.append(peer)
+            raise subprocess.CalledProcessError(1, ["it2"], stderr="Error: Couldn’t set user.cardURL on workgroup "
+                                                                   "member Card: No such session")
+        self.deps.show_page = show
+        event = {"hook_event_name": "UserPromptSubmit", "session_id": A, "prompt": "go on"}
+        hook.handle(event, {}, self.deps)
+        self.assertEqual(calls, ["Card"])                          # one try, not one per member
+        self.assertEqual(Tabs(self.paths).get(A), "")
+        self.assertFalse(self.paths.hook_log.exists())             # a closed tab is normal, not an error
+        hook.handle(event, {}, self.deps)
+        self.assertEqual(calls, ["Card"])                          # the session has no tab now: nothing is tried
+
+    def test_first_prompt_of_a_session_that_was_linked_after_its_start_brings_the_brief(self):
+        # A new background session starts before its card links it, so SessionStart had no card to brief.
+        self.run_event(hook_event_name="SessionStart", session_id=A, cwd="/x", source="startup")
+        self.store.save(make_card(sessions=[make_session(1, id=A)]), None)
+        out = self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="hi")[2]
+        self.assertIn("board card `test-card`", out["hookSpecificOutput"]["additionalContext"])
+        out = self.run_event(hook_event_name="UserPromptSubmit", session_id=A, prompt="go on")[2]
+        self.assertIsNone(out)                                     # once
+
     def test_start_and_resume_set_the_pages_of_the_workgroup_members(self):
         from kanban.prstatus import PRStatus, PRStatusCache
         src = "https://github.com/example-org/app-private/issues/1"

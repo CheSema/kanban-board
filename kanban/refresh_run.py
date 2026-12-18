@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from kanban import config
-from kanban.launcher import default_find_claude
+from kanban.background import default_find_claude
 from kanban.paths import Paths
 from kanban.refresher import RunResult
 from kanban.review_search import Interests

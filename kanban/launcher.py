@@ -1,23 +1,23 @@
 """Opens Claude sessions in iTerm2 tabs through the it2 command line.
 
-The tab runs an interactive login zsh, so Claude gets the same environment as a tab
-the user opens by hand (~/.zshrc included), and `claude` is called by its absolute
-path, found when the board starts the tab.
+A session runs in the background (background.py); a tab only attaches to it. The tab runs an
+interactive login zsh with `board attach` (attach.py), so Claude gets the same environment as a tab
+the user opens by hand (~/.zshrc included). The session goes on when the tab closes.
 """
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import uuid
 from typing import Callable, Optional
 
+from kanban.background import Listed
 from kanban.live import LiveRecord
 from kanban.model import Card
-from kanban.naming import session_name
 from kanban.sessions import SessionInfo
 
 IT2 = os.path.expanduser("~/.config/iterm2/it2")   # iTerm2's command line tool
+BOARD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "board")
 
 
 def run_checked(argv: list) -> None:
@@ -34,14 +34,11 @@ def list_iterm_windows() -> list:
     return json.loads(out or "[]")
 
 
-def default_find_claude() -> Optional[str]:
-    found = shutil.which("claude")
-    if found:
-        return found
-    local = os.path.expanduser("~/.local/bin/claude")
-    return local if os.access(local, os.X_OK) else None
-
-
+def iterm_tab_exists(iterm_session: str) -> bool:
+    """Asks iTerm2 for a variable of the session. `it2 session list` does not serve here: it names only
+    the member of a workgroup that is in front, and the chat is not in front while the user reads the card."""
+    return subprocess.run([IT2, "session", "get-var", "session.name", "--session", iterm_session],
+                          capture_output=True, timeout=15).returncode == 0
 
 
 def _check_uuid(session_id: str) -> None:
@@ -53,11 +50,11 @@ def _check_uuid(session_id: str) -> None:
 
 class Launcher:
     def __init__(self, run: Callable[[list], None] = run_checked,
-                 find_claude: Callable[[], Optional[str]] = default_find_claude,
-                 list_windows: Callable[[], list] = list_iterm_windows):
+                 list_windows: Callable[[], list] = list_iterm_windows,
+                 tab_exists: Callable[[str], bool] = iterm_tab_exists):
         self.run = run
-        self.find_claude = find_claude
         self.list_windows = list_windows
+        self.tab_exists = tab_exists
 
     def _tab(self, shell_command: str) -> list:
         # iTerm2 has no "current window" while another app is in front, so name one:
@@ -69,30 +66,33 @@ class Launcher:
         target = max(windows, key=lambda w: w.get("tabs", 0))
         return [IT2, "tab", "new", "--window", target["id"], "--command", command]
 
-    def _claude(self) -> str:
-        path = self.find_claude()
-        if not path:
-            raise ValueError("claude not found: not on PATH and not in ~/.local/bin")
-        return path
+    def _attach(self, cwd: str, what: str) -> list:
+        """A new tab that runs `board attach`: it starts or wakes the session, then attaches to it."""
+        go = f"cd {shlex.quote(cwd)} && " if cwd else ""
+        return self._tab(f"{go}exec {shlex.quote(BOARD)} attach {what}")
 
     def open_session(self, session_id: str, info: Optional[SessionInfo], live: Optional[LiveRecord],
-                     is_live: bool) -> str:
-        """Focus the session's tab, or resume it in a new tab (the board hook names the tab after the card)."""
+                     is_live: bool, listed: Optional[Listed] = None, tab: str = "") -> str:
+        """Bring the session to the user: focus the tab that shows it, or attach a new tab to it.
+        `listed`: the session in Claude Code's list; `tab`: the tab that last attached to it."""
         _check_uuid(session_id)
-        if is_live:
+        if listed is not None and listed.background:
+            if tab and self.tab_exists(tab):
+                self.run([IT2, "session", "focus", tab])
+                return "focused"
+            self.run(self._attach(info.cwd if info else "", session_id))
+            return "attached"
+        if is_live:   # it runs in a plain tab, not in the background
             if live is None or ":" not in live.iterm_session_id:
                 raise ValueError("session is open in a terminal the board cannot focus")
             self.run([IT2, "session", "focus", live.iterm_session_id.split(":", 1)[1]])
             return "focused"
         if info is None:
             raise ValueError("session expired: its file was removed by Claude Code")
-        claude = self._claude()
-        self.run(self._tab(f"cd {shlex.quote(info.cwd)} && exec {shlex.quote(claude)} --resume {session_id}"))
+        self.run(self._attach(info.cwd, session_id))   # the tab continues it in the background
         return "resumed"
 
-    def new_session(self, card: Card, session_id: str) -> None:
-        _check_uuid(session_id)
-        claude = self._claude()
-        name = session_name(card.id, card.title)
-        self.run(self._tab(f"cd {shlex.quote(card.dir)} && exec {shlex.quote(claude)} --session-id {session_id} "
-                           f"-n {shlex.quote(name)}"))   # the card brief comes from the board hook
+    def new_session(self, card: Card) -> None:
+        """A new tab that starts a background session for the card and links it (the card brief comes
+        from the board hook)."""
+        self.run(self._attach(card.dir, f"--card {shlex.quote(card.id)}"))

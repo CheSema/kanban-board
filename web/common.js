@@ -33,6 +33,18 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
+// What a session does now, from Claude Code's own list: the dot and a word after it.
+// A session runs in the background: it goes on when its tab is closed.
+const SESSION_STATE = { working: "works now", waits: "waits for you", idle: "idle: its last turn is finished" };
+function sessionDot(s) {
+  const title = SESSION_STATE[s.state] || (s.live ? "open now" : (s.expired ? "expired" : "does not run"));
+  return h("span", { class: "dot" + (s.state ? " " + s.state : (s.live ? " live" : "")), title });
+}
+function sessionWord(s) {
+  return s.state === "waits" ? h("span", { class: "sess-state waits" }, "waits for you")
+    : s.state === "working" ? h("span", { class: "sess-state working" }, "working") : null;
+}
+
 function ago(iso) {
   if (!iso) return "";
   const s = (Date.now() - Date.parse(iso)) / 1000;

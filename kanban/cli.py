@@ -33,6 +33,10 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("tab-setup", help="internal: finish the iTerm2 tab of a session once it is in its workgroup")
     s.add_argument("iterm_session")
     s.add_argument("session")
+    s = sub.add_parser("attach", help="internal: what a tab of the board runs. It starts or wakes the background "
+                                      "session, then attaches this terminal to it")
+    s.add_argument("session", nargs="?")
+    s.add_argument("--card", help="start a new session for this card")
     s = sub.add_parser("list", help="list cards")
     s.add_argument("--json", action="store_true")
     s.add_argument("--archived", action="store_true", help="list archived cards instead")
@@ -167,7 +171,7 @@ def _run(args, app) -> int:
     elif cmd in ("resume", "unwait"):
         app.act(cmd, {"card": args.card})
     elif cmd == "start":
-        print(app.act("start", {"card": args.card})["session_id"])
+        app.act("start", {"card": args.card})
     elif cmd == "wait":
         app.act("wait", {"card": args.card, "text": args.text})
     elif cmd in ("link", "unlink", "retire", "restore"):
@@ -228,6 +232,24 @@ def _run(args, app) -> int:
     return 0
 
 
+def _attach(args) -> int:
+    """Runs in a tab that the board opened. On success it does not return: it becomes `claude attach`."""
+    from kanban import attach, hook
+    from kanban.background import Background
+    from kanban.paths import Paths
+    paths = Paths.default()
+    try:
+        attach.attach(paths, os.environ, Background(), os.getcwd(), hook.finish_tab_later,
+                      session_id=args.session, card_id=args.card)
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
+        hook.log(paths, f"attach {args.card or args.session}: {e}")
+        print(f"board: the session did not open: {e}", file=sys.stderr)
+        if sys.stdin.isatty():   # the tab closes when this command ends: keep the message on the screen
+            input("Press Enter to close this tab. ")
+        return 1
+    return 0
+
+
 def main(argv=None, app=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     args = _parser().parse_args(argv)
@@ -241,9 +263,12 @@ def main(argv=None, app=None) -> int:
             return 0
         hook.tab_setup(Paths.default(), args.iterm_session, args.session)
         return 0
+    if args.cmd == "attach":
+        return _attach(args)
     from kanban.app import App
+    from kanban.background import Background
     from kanban.paths import Paths
-    app = app or App(Paths.default())
+    app = app or App(Paths.default(), background=Background())
     if args.cmd == "serve":
         from kanban import server
         app.actor = "web"  # changes made through the page

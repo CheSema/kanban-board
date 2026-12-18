@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import Callable, Mapping, Optional
 
 from kanban import actions
+from kanban.background import Tabs
 from kanban.live import LiveRecord, LiveRegistry
 from kanban.brief import Reminders, card_brief
 from kanban.naming import AppliedNames, card_for, name_for
@@ -55,10 +56,13 @@ class HookDeps:
 
 
 def show_in_workgroup(iterm_session: str, peer: str, variable: str, url: str) -> None:
-    """Set the URL variable of the workgroup member `peer` of an iTerm2 session: its browser goes there."""
+    """Set the URL variable of the workgroup member `peer` of an iTerm2 session: its browser goes there.
+    it2 finds a member only in the workgroup of "its own" tab, which it reads from TERM_SESSION_ID. A
+    background session does not run in a tab, so the tab is named here."""
     from kanban.launcher import IT2
     subprocess.run([IT2, "session", "set-var", "--session", iterm_session, "--peer-name", peer, variable, url],
-                   check=True, capture_output=True, text=True, timeout=5)
+                   check=True, capture_output=True, text=True, timeout=5,
+                   env={**os.environ, "TERM_SESSION_ID": f"w0t0p0:{iterm_session}"})
 
 
 TAB_NAME_MAX = 100
@@ -70,19 +74,31 @@ def name_iterm_tab(iterm_session: str, name: str) -> None:
                    timeout=5)
 
 
+def _tab(paths: Paths, env: Mapping[str, str], session_id: str) -> str:
+    """The iTerm2 tab that shows the session, or "". A session in a plain tab has it in its environment.
+    A background session has none: the tab that attached to it wrote its id down (attach.py)."""
+    iterm = env.get("ITERM_SESSION_ID", "")
+    if ":" in iterm:
+        return iterm.split(":", 1)[1]
+    try:
+        return Tabs(paths).get(session_id)
+    except ValueError:
+        return ""
+
+
 def _name_tab(deps: "HookDeps", env: Mapping[str, str], cards: list, session_id: str) -> None:
     """Name the session's iTerm2 tab after its card. A tab the board opens belongs to a workgroup, and
     iTerm2 names it "Chat" after the command starts, over any title the terminal got before; a name
     set through the iTerm2 API stays."""
     if deps.name_tab is None:
         return
-    iterm = env.get("ITERM_SESSION_ID", "")
+    tab = _tab(deps.paths, env, session_id)
     name = name_for(cards, session_id)
-    if ":" not in iterm or name is None:
+    if not tab or name is None:
         return
     clean = "".join(ch for ch in name if ch.isprintable())[:TAB_NAME_MAX]
     try:
-        deps.name_tab(iterm.split(":", 1)[1], clean)
+        deps.name_tab(tab, clean)
     except Exception as e:   # no iTerm2: the session goes on
         log(deps.paths, f"name the tab of {session_id}: {e}")
 
@@ -128,6 +144,9 @@ def _set_pages(paths: Paths, show: Callable, iterm_session: str, urls: dict, ses
             if _not_in_workgroup(e):
                 return False     # iTerm2 puts the tab into the workgroup a moment after Claude starts
             detail = " ".join(str(getattr(e, "stderr", "") or "").split())
+            if "No such session" in detail:
+                Tabs(paths).forget(session_id, iterm_session)   # the tab is closed: the session has no tab now
+                return True
             if "has no member named" not in detail:
                 got.pop(peer, None)
                 log(paths, f"show {urls[key]} in {peer} for {session_id}: {detail or e}")
@@ -147,15 +166,14 @@ def _show_card_page(deps: "HookDeps", env: Mapping[str, str], session_id: str, c
     update (every prompt): only the pages that changed since the tab got them, and no helper."""
     if deps.show_page is None:
         return
-    iterm = env.get("ITERM_SESSION_ID", "")
-    if ":" not in iterm:
+    iterm_session = _tab(deps.paths, env, session_id)
+    if not iterm_session:
         return
     if card is None:
         found = card_for([c for c, _ in deps.store.load_all().cards], session_id)
         card = found[0] if found else None
     if card is None:
         return
-    iterm_session = iterm.split(":", 1)[1]
     if starting and deps.later is not None:
         deps.later(iterm_session, session_id)
         return
@@ -364,7 +382,12 @@ def handle(event: dict, env: Mapping[str, str], deps: HookDeps):
                                   context=_brief(deps, cards, session_id))
         cards = [c for c, _ in deps.store.load_all().cards]
         found = card_for(cards, session_id)
-        reminder = Reminders(deps.paths).due(found[0], session_id, deps.now) if found else None
+        if found and Reminders(deps.paths).get(session_id) == float("-inf"):
+            # The session has no brief yet: its card linked it after it started (a new background session,
+            # a link made on the board). This prompt brings the brief.
+            reminder = _brief(deps, cards, session_id)
+        else:
+            reminder = Reminders(deps.paths).due(found[0], session_id, deps.now) if found else None
         title = _new_title(deps, cards, session_id)
         if title:
             _name_tab(deps, env, cards, session_id)   # the name changed (a new role, a new link)

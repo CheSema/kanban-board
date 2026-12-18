@@ -7,8 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 from kanban.live import LiveRegistry
 from kanban.model import PRIORITIES, REVIEW_STAGES, SIDE_STAGES, WORK_STAGES, next_step, row_of
 from kanban import config
-from kanban.moves import (KIND_WEIGHT, backport_items, families_of, look_again, look_reason, my_move, stage_with_tracks,
-                          weight)
+from kanban.moves import (KIND_WEIGHT, backport_items, families_of, look_again, look_reason, my_move, session_move,
+                          stage_with_tracks, weight)
 from kanban.refs import source_label
 from kanban.track import card_tracks
 from kanban.prstatus import (PRStatus, PRStatusCache, card_prs, failing_key, has_security_label, is_pr_url, pr_left, pr_state_label,
@@ -112,7 +112,7 @@ def _status_rows(card, statuses: list, waiting, tracks: list = ()) -> list:
     return rows
 
 
-def _session_view(sid, link, sessions, live_ids, now):
+def _session_view(sid, link, sessions, live_ids, now, states=None):
     info = sessions.get(sid)
     live = sid in live_ids
     last = info.last_activity if info else None
@@ -121,6 +121,8 @@ def _session_view(sid, link, sessions, live_ids, now):
         "title": ((info.name or info.title) if info else "") or (link.title if link else ""),
         "role": link.role if link else "",
         "live": live,
+        # What Claude Code says the session does: "working", "waits" (for the user), "idle", or "".
+        "state": (states or {}).get(sid, ""),
         "expired": info is None,
         "dimmed": bool(info) and not live and (now.timestamp() - last) > RECENT.total_seconds(),
         "last_activity": _iso(last) if last is not None else None,
@@ -190,14 +192,14 @@ def _ci_line(card, statuses: list):
 
 
 def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date, now: datetime,
-               refresh_cards: dict, security: bool = False, backports=None, syncs=None):
+               refresh_cards: dict, security: bool = False, backports=None, syncs=None, states=None):
     statuses = [s for s in (prs.cached(u) for u in card_prs(card)) if s is not None]
     families = families_of(card, prs, backports, syncs)
     members = {u for f in families for u in f["members"]}   # the card's own links that a family shows
     sug = suggest(card, statuses)
     current, old = [], []
     for link in card.sessions:
-        (current if link.current else old).append(_session_view(link.id, link, sessions, live_ids, now))
+        (current if link.current else old).append(_session_view(link.id, link, sessions, live_ids, now, states))
     _sort_sessions(current)
     _sort_sessions(old)
     waiting = None
@@ -259,7 +261,7 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
     }
 
 
-def _version(loaded, sessions, live_ids, prs) -> str:
+def _version(loaded, sessions, live_ids, prs, states=None) -> str:
     h = hashlib.sha1()
     for card, mtime in sorted(loaded.cards, key=lambda cm: cm[0].id):
         h.update(f"c {card.id} {mtime}\n".encode())
@@ -271,6 +273,8 @@ def _version(loaded, sessions, live_ids, prs) -> str:
         h.update(f"s {sid} {int(sessions[sid].last_activity // 600)}\n".encode())
     for sid in sorted(live_ids):
         h.update(f"l {sid}\n".encode())
+    for sid, state in sorted((states or {}).items()):
+        h.update(f"t {sid} {state}\n".encode())
     for item in prs.fingerprint():
         h.update(("p " + " ".join(map(str, item)) + "\n").encode())
     return h.hexdigest()
@@ -278,7 +282,9 @@ def _version(loaded, sessions, live_ids, prs) -> str:
 
 def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRStatusCache, filters: Filters,
           now: datetime, bad_lines: int = 0, refresh: dict = None, archived_sessions: frozenset = frozenset(),
-          intake: dict = None, backports=None, syncs=None) -> dict:
+          intake: dict = None, backports=None, syncs=None, states: dict = None) -> dict:
+    """`states`: session id -> what Claude Code says the session does (background.py)."""
+    states = states or {}
     refresh_cards = (refresh or {}).get("cards", {})
     today = now.astimezone(timezone.utc).date()
     live_ids = set(registry.running_sessions())
@@ -304,6 +310,8 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
         totals[key] = totals.get(key, 0) + 1
         move = my_move(card, [s for s in (prs.cached(u) for u in card_prs(card)) if s is not None],
                        families_of(card, prs, backports, syncs))
+        if move is None:
+            move = session_move(card, states)
         security = _is_security(card, prs, security_urls)
         flags[card.id] = security
         if move is not None and _matches(card, replace(filters, my_move=False), security=security):
@@ -325,7 +333,7 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
             out_cols.append({"stage": stage, "collapsed": stage == "deferred",
                              "count": f"{len(items)} / {total}" if filters.active else str(total),
                              "cards": [_card_view(c, m, sessions, live_ids, prs, today, now, refresh_cards,
-                                                  flags.get(c.id, False), backports, syncs)
+                                                  flags.get(c.id, False), backports, syncs, states)
                                        for c, m in items]})
         out_rows.append({"row": row, "columns": out_cols})
 
@@ -341,13 +349,14 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
     recent.sort(key=lambda s: s.last_activity, reverse=True)
     for s in recent[:UNLINKED_MAX]:
         suggested = next((by_pr[u.rstrip("/")] for u in sorted(s.pr_urls) if u.rstrip("/") in by_pr), None)
-        unlinked.append({"session": _session_view(s.id, None, sessions, live_ids, now), "suggested_card": suggested})
+        unlinked.append({"session": _session_view(s.id, None, sessions, live_ids, now, states),
+                         "suggested_card": suggested})
 
     moves.sort(key=lambda cm: cm[0].updated, reverse=True)
     moves.sort(key=lambda cm: (-weight(cm[0]), cm[1].rank))
     my_moves = [{"id": c.id, "title": c.title, "kind": c.kind, "priority": c.priority, "stage": c.stage,
                  "weight": weight(c), "action": m.action} for c, m in moves]
-    result = {"version": _version(loaded, sessions, live_ids, prs), "errors": errors, "rows": out_rows,
+    result = {"version": _version(loaded, sessions, live_ids, prs, states), "errors": errors, "rows": out_rows,
               "unlinked": unlinked, "my_move": my_moves, "refs": config.get().public()}
     if intake is not None:
         result["intake"] = {"time": intake.get("time"), "created": len(intake.get("created") or []),

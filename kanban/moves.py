@@ -106,6 +106,18 @@ def _backport_move(items: list):
     return None   # only CI runs, or the bot has not made a backport PR yet
 
 
+def session_move(card, states: dict):
+    """The user's move on a card whose own next action is not the user's: one of its current sessions
+    waits for the user (a question, a permission, no prompt yet). `states`: session id -> state."""
+    if card.stage in SIDE_STAGES or card.stage in ("done", "taken"):
+        return None   # the card is put aside or finished: its sessions ask for nothing
+    waiting = [s for s in card.sessions if s.current and states.get(s.id) == "waits"]
+    if not waiting:
+        return None
+    more = f" (and {len(waiting) - 1} more)" if len(waiting) > 1 else ""
+    return Move(f"Answer the session: {waiting[0].role or waiting[0].title}{more}", OTHERS_WAIT)
+
+
 def my_move(card, statuses: list, families: list = ()):
     """The user's next action on the card, or None when the next action is not the user's."""
     if card.stage in SIDE_STAGES:

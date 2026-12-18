@@ -19,10 +19,10 @@ class FakeLauncher:
         self.started = []
         self.opened = []
 
-    def new_session(self, card, session_id):
-        self.started.append((card.id, session_id))
+    def new_session(self, card):
+        self.started.append(card.id)
 
-    def open_session(self, session_id, info, live, is_live):
+    def open_session(self, session_id, info, live, is_live, listed=None, tab=""):
         self.opened.append(session_id)
         return "resumed"
 
@@ -83,21 +83,20 @@ class CliTest(unittest.TestCase):
         self.run_cli("unlink", "t", sid)
         self.assertEqual(self.card("t").sessions, [])
 
-    def test_start_links_new_uuid_and_launches(self):
+    def test_start_opens_a_tab_for_the_card_and_links_nothing_itself(self):
         self.run_cli("new", "T", "--kind", "fix", "--priority", "P1", "--id", "t")
         self.assertEqual(self.run_cli("start", "t")[0], 0)
-        (card_id, sid), = self.launcher.started
-        s = self.card("t").sessions[0]
-        self.assertEqual((card_id, s.id, s.role), ("t", sid, "T"))   # name "t: T" matches the -n of the tab
+        self.assertEqual(self.launcher.started, ["t"])
+        self.assertEqual(self.card("t").sessions, [])   # the tab links the session: only it knows the id
 
-    def test_start_failure_removes_the_new_link(self):
-        def boom(card, sid):
-            raise ValueError("claude not found")
+    def test_start_failure_is_reported(self):
+        def boom(card):
+            raise ValueError("it2: no window")
         self.launcher.new_session = boom
         self.run_cli("new", "T", "--kind", "fix", "--priority", "P1", "--id", "t")
         code, _, err = self.run_cli("start", "t")
         self.assertEqual(code, 1)
-        self.assertIn("claude not found", err)
+        self.assertIn("no window", err)
         self.assertEqual(self.card("t").sessions, [])
 
     def test_summary_and_source_commands(self):

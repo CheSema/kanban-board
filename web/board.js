@@ -48,8 +48,9 @@ async function poll() {
 
 function sessionItem(s, card) {
   const li = h("li", { class: s.dimmed ? "dimmed" : null, title: `${s.title}\n${s.cwd}\n${s.id}` },
-    h("span", { class: "dot" + (s.live ? " live" : ""), title: s.live ? "open now" : (s.expired ? "expired" : "closed") }),
+    sessionDot(s),
     h("span", { class: "role" }, s.role || s.title || s.id.slice(0, 8)),
+    sessionWord(s),
     h("span", { class: "ago" }, s.expired ? "expired" : ago(s.last_activity)));
   if (!s.expired) {
     li.addEventListener("click", e => { e.stopPropagation(); act("open", { session_id: s.id }); });
@@ -290,7 +291,7 @@ function render() {
     const s = u.session;
     const sugg = u.suggested_card ? findCard(u.suggested_card) : null;
     return h("li", {},
-      h("span", { class: "dot" + (s.live ? " live" : "") }),
+      sessionDot(s),
       h("span", { class: "t" }, s.title || s.id.slice(0, 8)),
       h("span", { class: "muted" }, `${ago(s.last_activity)} · ${s.cwd}`),
       h("button", { type: "button", onclick: () => act("open", { session_id: s.id }) }, "Open"),

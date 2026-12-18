@@ -293,9 +293,9 @@ function fieldsSection(card) {
 
 function sessionsSection(card) {
   const item = (s, current) => h("li", {},
-    h("span", { class: "dot" + (s.live ? " live" : ""), title: s.live ? "open now" : (s.expired ? "expired" : "closed") }),
+    sessionDot(s),
     h("div", { class: "cp-sess" },
-      h("div", {}, inlineText(s.role, "role", v => cardAct(card, "role", { session_id: s.id, role: v }))),
+      h("div", {}, inlineText(s.role, "role", v => cardAct(card, "role", { session_id: s.id, role: v })), sessionWord(s)),
       h("small", { title: s.id }, `${s.title || s.id.slice(0, 8)} · ${s.expired ? "expired" : ago(s.last_activity) + " ago"}`)),
     h("span", { class: "cp-sess-actions" },
       s.expired ? null : button("Open", () => act("open", { session_id: s.id }), { class: "small" }),

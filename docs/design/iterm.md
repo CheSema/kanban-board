@@ -55,13 +55,30 @@ A linked session whose file Claude Code removed shows as "expired" with its stor
 
 `kanban/launcher.py` uses the iTerm2 command line tool `~/.config/iterm2/it2`.
 
-- Open a session that is live: `it2 session focus` brings its tab to the front. The board never starts a second process on a live session.
-- Open a session that is not live: a new tab runs `claude --resume <id>` in the folder of the session.
-- Start a session: a new tab runs `claude --session-id <uuid> -n "<card-id>: <card title>"` in the `dir` of the card.
+A session runs in the background (`claude --bg`), and a tab only attaches to it (`claude attach`). The session goes on when its tab closes. See "Background sessions" below.
 
-A tab runs an interactive login `zsh`, so Claude gets the same environment as a tab that the user opens by hand.
+- Open a session that is in the background and whose tab is open: `it2 session focus` brings the tab to the front.
+- Open a session that is in the background and has no open tab: a new tab attaches to it.
+- Open a session that does not run: a new tab continues it in the background, then attaches to it.
+- Open a session that runs in a plain tab (the user started it by hand): `it2 session focus`. The board never starts a second process on a session that runs.
+- Start a session: a new tab starts a background session in the `dir` of the card, links it to the card, then attaches to it.
+
+A tab runs an interactive login `zsh` with `board attach`, so Claude gets the same environment as a tab that the user opens by hand.
 The tab opens in the iTerm2 window with the most tabs, or in a new window when none is open.
 Between the click and the moment when Claude writes its session file, the session does not look live. A marker file closes this window for 30 seconds, so a second click starts no second process.
+
+### Background sessions
+
+The user: "I want to keep them doing if I close tab." Claude Code has this function, so the board uses it and needs no `tmux`.
+
+- `kanban/background.py` reads Claude Code's list of sessions with `claude agents --json --all`. It also starts a session (`claude --bg -n <name>`) and continues one (`claude --bg --resume <id>`).
+- `kanban/attach.py` is the command `board attach`, which a tab of the board runs. It starts or continues the session, writes down which tab it is, starts the helper that fills the workgroup members, and then becomes `claude attach <id>`.
+- Claude Code chooses the ID of a background session. So the tab links a new session to its card after the start, and the board does not know the ID before.
+- A new session starts before its card links it, so the session start has no card to brief. The first prompt of a linked session that never got a brief brings it.
+- A background session does not run in a tab, so its hook has no `ITERM_SESSION_ID`. `Tabs` (`cache/session-tabs/<session id>`) holds the tab that last attached. The hook and "Open session" read it. When iTerm2 answers "No such session", the tab is closed and the record goes away.
+- `it2` finds a workgroup member only in the tab that it runs in, and it reads that tab from `TERM_SESSION_ID`. The board sets this variable for every call, so the call works from the hook of a background session.
+- The card shows what each session does: `working`, `waits for you`, or idle. A current session that waits for the user makes the card the user's move ("Answer the session"), unless the card is finished or put aside.
+- The board reads the session list at most once in 5 seconds. A failure shows in the error bar of the board, and the board works on without the states.
 
 ### Session names and tab names
 
@@ -193,6 +210,8 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - 2026-12-16: The helper asks every 0.25 seconds, not every second. Measured before the change: about 1 second from the click to the session start, about 3 seconds until the tab is in its workgroup, 0.5 seconds for the six pages.
 - 2026-12-16: Quick passes (`PASS_AT`). The user: "why this is not instant?" The fixed waits made the pages come about 9 seconds after the click. A later pass in another spelling repairs a lost page, so an early pass is no longer a risk. Expected: pages about 4 to 6 seconds after the click.
 - 2026-12-17: The Terminal member. The user: "add on the upper iterm2 panel the tab with the terminal itself".
+- 2026-12-18: Sessions run in the background of Claude Code, not in `tmux`. The user: "use Claude Code background sessions, not tmux". Tested: a task went on after its tab was closed, a tab that runs `claude attach` joins the workgroup, and `claude --bg --resume` keeps the session ID. With `tmux` the tab would run `tmux`, not `claude`, and the hook would keep the ID of the first tab.
+- 2026-12-18: The tab starts the session, not the board server. Measured: a background session gets the environment of Claude Code's background service, which is the environment of the command that started the service. The server runs under `launchd` with a small environment; a tab runs a login shell.
 
 ## Limits
 
@@ -203,4 +222,7 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - The script needs one browser member in the workgroup whose URL is a variable. It copies that member.
 - The address of the board in the member pages is fixed: `http://127.0.0.1:4747`. Another port of `board serve` does not change it.
 - The board cannot bring a session to the front when the session runs in a terminal without an iTerm2 session ID.
+- The environment of a background session is the one of Claude Code's background service. When another program starts the service first, the sessions get that environment. A session keeps the `TERM_SESSION_ID` of the tab that started the service, so an `it2 --peer-name` call from inside a session can address the wrong tab.
+- Not tested: a session after a restart of the Mac, and two tabs attached to one session.
+- "Waits for you" is Claude Code's state `blocked`. A new session without a first prompt has it too.
 - All sessions run on the Mac. Sessions on other hosts are not in scope.

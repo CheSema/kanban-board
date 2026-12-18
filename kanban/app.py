@@ -6,11 +6,11 @@ import re
 import subprocess
 import threading
 import time
-import uuid
 from datetime import date, datetime, timezone
 from typing import Callable, Optional
 
 from kanban import actions, activity, config, intake, journal, newcard, report, view
+from kanban.background import Background, Tabs
 from kanban.backports import BackportCache
 from kanban.family import SyncCache, card_families
 from kanban.fsutil import atomic_write
@@ -37,7 +37,8 @@ def _repo_of(url: str):
 
 class App:
     def __init__(self, paths: Paths, launcher: Optional[Launcher] = None, run_gh=None,
-                 clock: Optional[Callable[[], datetime]] = None, actor: str = "session"):
+                 clock: Optional[Callable[[], datetime]] = None, actor: str = "session",
+                 background: Optional[Background] = None):
         self.paths = paths
         self.actor = actor
         self.store = Store(paths)
@@ -48,6 +49,10 @@ class App:
         self.backports = BackportCache(paths, run_gh) if run_gh else BackportCache(paths)
         self.syncs = SyncCache(paths, run_gh) if run_gh else SyncCache(paths)
         self.launcher = launcher or Launcher()
+        # Claude Code's list of sessions (background.py). None: the board shows no session states
+        # and treats every session as one that does not run in the background.
+        self.background = background
+        self._listing = (float("-inf"), {}, "")   # (read at, session id -> Listed, error)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.gh = run_gh or gh_json   # runs `gh <args>` and returns its output
         self._lock = threading.Lock()
@@ -288,17 +293,38 @@ class App:
     def board(self, filters: view.Filters = view.Filters(), refresh_prs: bool = False) -> dict:
         if refresh_prs:
             self.refresh_prs()
+        listing, listing_error = self.sessions_listed()
         with self._lock:
             sessions = self.index.refresh()
             loaded = self.store.load_all()
             result = view.build(loaded, sessions, self.registry, self.prs, filters, self.clock(), self.index.bad_lines,
                                 refresh=read_status(self.paths, self.clock),
                                 archived_sessions=self.store.archived_session_ids(), intake=self._intake_status(),
-                                backports=self.backports, syncs=self.syncs)
+                                backports=self.backports, syncs=self.syncs,
+                                states={sid: x.state for sid, x in listing.items()})
             # What the board's own runs (summaries, task search) cost this month, for the status line.
             result["spend"] = activity.month_cost(self.paths, self.clock().astimezone())
             result["version"] = hashlib.sha1(f"{result['version']} {result['spend']['total']:.2f}".encode()).hexdigest()
+            if listing_error:
+                result["errors"].append({"card": "", "message": f"session states: {listing_error}"})
             return result
+
+    LISTING_SECONDS = 5   # how long the board trusts one reading of Claude Code's session list
+
+    def sessions_listed(self, fresh: bool = False) -> tuple:
+        """(session id -> Listed, error text) from Claude Code's list of sessions; ({}, "") without it.
+        A reading serves LISTING_SECONDS: the page asks for the board every few seconds."""
+        if self.background is None:
+            return {}, ""
+        read_at, listing, error = self._listing
+        now = time.monotonic()
+        if fresh or now - read_at > self.LISTING_SECONDS:
+            try:
+                listing, error = self.background.listing(), ""
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                listing, error = {}, str(e)
+            self._listing = (now, listing, error)
+        return listing, error
 
     def _writer(self):
         """Who writes, and since when a refresh run must not overwrite others' changes."""
@@ -491,24 +517,18 @@ class App:
             if not is_live and not self.registry.claim_launch(sid, now.timestamp()):
                 raise ValueError("session is starting; try again in a few seconds")
             try:
+                listed = self.sessions_listed(fresh=True)[0].get(sid)
                 result = self.launcher.open_session(sid, self.index.get(sid),
-                                                    self.registry.get(sid) if is_live else None, is_live)
+                                                    self.registry.get(sid) if is_live else None, is_live,
+                                                    listed, Tabs(self.paths).get(sid))
             except Exception:
                 if not is_live:
                     self.registry.release_launch(sid)
                 raise
             return {"ok": True, "result": result}
         if action == "start":
-            sid = str(uuid.uuid4())
-
-            # A new session has no title yet: its role, and so its name, comes from the card title.
-            result = self._mutate(p, lambda c: actions.link(c, sid, None, actions.iso_now(now)))
-            try:
-                self.launcher.new_session(self.store.load(p["card"])[0], sid)
-            except Exception:
-                # The tab never started: take back the link made for it.
-                actions.mutate(self.store, p["card"], lambda c: actions.unlink(c, sid), self.clock())
-                raise
-            result["session_id"] = sid
-            return result
+            # The new tab starts the session in the background and links it to the card (attach.py):
+            # Claude Code chooses the id of a background session, so the board cannot link it before.
+            self.launcher.new_session(self.store.load(p["card"])[0])
+            return {"ok": True, "result": "started"}
         raise ValueError(f"unknown action {action!r}")

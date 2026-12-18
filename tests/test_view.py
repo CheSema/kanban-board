@@ -91,6 +91,31 @@ class ViewTest(unittest.TestCase):
                         make_card(id="x1", kind="fix", priority="P1")])
         self.assertEqual(self.ids(b, "work", "backlog"), ["f0", "s1", "x1"])
 
+    def test_session_state_is_on_the_session_and_a_waiting_session_is_my_move(self):
+        from kanban.model import SessionLink
+        def card(card_id, stage, sid, **kw):
+            link = SessionLink(id=sid, title="t", role="fix the test", current=kw.pop("current", True), linked="")
+            return make_card(id=card_id, stage=stage, sessions=[link], **kw)
+        a, b, c, d = (f"{ch * 8}-{ch * 4}-4{ch * 3}-8{ch * 3}-{ch * 12}" for ch in "abcd")
+        cards = [card("waits", "code", a, waiting_for="CI"),        # the card waits for CI, but its session asks
+                 card("works", "code", b, waiting_for="CI"),
+                 card("old", "code", c, waiting_for="CI", current=False),
+                 card("finished", "done", d)]
+        loaded = LoadResult(cards=[(x, 1) for x in cards], errors=[])
+        states = {a: "waits", b: "working", c: "waits", d: "waits"}
+        board = view.build(loaded, {}, self.reg, self.prs, view.Filters(), NOW, states=states)
+        by_id = {x["id"]: x for x in self.column(board, "work", "code")["cards"]}
+        self.assertEqual(by_id["waits"]["sessions"][0]["state"], "waits")
+        self.assertEqual(by_id["works"]["sessions"][0]["state"], "working")
+        # Only a current session of a card that is not finished asks for the user.
+        self.assertEqual([(m["id"], m["action"]) for m in board["my_move"]],
+                         [("waits", "Answer the session: fix the test")])
+        again = view.build(loaded, {}, self.reg, self.prs, view.Filters(), NOW, states=dict(states, **{b: "idle"}))
+        self.assertNotEqual(board["version"], again["version"])     # a new state redraws the page
+        plain = view.build(loaded, {}, self.reg, self.prs, view.Filters(), NOW)
+        self.assertEqual(self.column(plain, "work", "code")["cards"][0]["sessions"][0]["state"], "")
+        self.assertEqual(plain["my_move"], [])
+
     def test_my_move_filter(self):
         cards = [make_card(id="mine", stage="code"), make_card(id="later"),
                  make_card(id="wait", stage="code", waiting_for="x", waiting_since="2026-12-14"),

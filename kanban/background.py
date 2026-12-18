@@ -1,0 +1,137 @@
+"""Claude Code background sessions: a session that runs without a terminal tab (`claude --bg`).
+
+The board starts every session this way, and a tab only attaches to it (`claude attach`), so the
+session goes on when the tab closes. `claude agents --json --all` lists the sessions and their states;
+it is the one source for both.
+
+A background session gets the environment of Claude Code's background service, which is the
+environment of the command that started the service. So the board never starts a session from its
+server: the tab does it, from a login shell (see attach.py).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import uuid
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+from kanban.fsutil import atomic_write
+from kanban.paths import Paths
+
+STARTED_RE = re.compile(r"backgrounded · ([0-9a-f]{8})\b")
+# What the card shows for a session, from Claude Code's words for it.
+STATES = {"working": "working", "busy": "working", "blocked": "waits", "done": "idle", "idle": "idle"}
+
+
+def default_find_claude() -> Optional[str]:
+    found = shutil.which("claude")
+    if found:
+        return found
+    local = os.path.expanduser("~/.local/bin/claude")
+    return local if os.access(local, os.X_OK) else None
+
+
+def run_claude(argv: list, cwd: Optional[str] = None) -> str:
+    try:
+        return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=60, cwd=cwd).stdout
+    except subprocess.CalledProcessError as e:
+        message = (e.stderr or e.stdout or "").strip() or f"exit status {e.returncode}"
+        raise ValueError(f"claude: {message}") from None
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A session in Claude Code's list. `short` is the id that `claude attach` takes ("" for a session
+    that runs in a plain tab)."""
+    session_id: str
+    background: bool
+    short: str
+    state: str   # "working", "waits" (for the user), "idle", or "" when Claude Code does not say
+
+
+def _listed(entry: dict) -> Optional[Listed]:
+    sid = entry.get("sessionId")
+    if not isinstance(sid, str):
+        return None
+    background = entry.get("kind") == "background"
+    # A background session has a state; a session in a plain tab has only busy or idle.
+    word = entry.get("state") if background else entry.get("status")
+    return Listed(session_id=sid, background=background, short=str(entry.get("id") or "") if background else "",
+                  state=STATES.get(word or "", ""))
+
+
+class Background:
+    def __init__(self, find_claude: Callable[[], Optional[str]] = default_find_claude,
+                 run: Callable[..., str] = run_claude):
+        self.find_claude = find_claude
+        self.run = run
+
+    def _claude(self) -> str:
+        path = self.find_claude()
+        if not path:
+            raise ValueError("claude not found: not on PATH and not in ~/.local/bin")
+        return path
+
+    def listing(self) -> dict:
+        """Session id -> Listed, for every session Claude Code knows: running in a tab, in the
+        background, and background sessions that ended but are not removed."""
+        out = self.run([self._claude(), "agents", "--json", "--all"])
+        entries = json.loads(out or "[]")
+        if not isinstance(entries, list):
+            raise ValueError("claude agents --json: not a list")
+        found = {}
+        for entry in entries:
+            listed = _listed(entry) if isinstance(entry, dict) else None
+            if listed is not None:
+                found[listed.session_id] = listed
+        return found
+
+    def start(self, cwd: str, name: str) -> Listed:
+        """Start a new background session in `cwd`. Claude Code chooses its id."""
+        out = self.run([self._claude(), "--bg", "-n", name], cwd)
+        m = STARTED_RE.search(out)
+        if not m:
+            raise ValueError(f"claude --bg did not report a session: {out.strip()[:200]}")
+        for listed in self.listing().values():
+            if listed.background and listed.short == m.group(1):
+                return listed
+        raise ValueError(f"claude --bg started {m.group(1)}, but claude agents does not list it")
+
+    def wake(self, cwd: str, session_id: str) -> Listed:
+        """Continue a session that does not run, in the background, under the same id."""
+        out = self.run([self._claude(), "--bg", "--resume", session_id], cwd)
+        listed = self.listing().get(session_id)
+        if listed is None or not listed.background:
+            # Claude Code starts a copy when the session runs somewhere else: that is not this session.
+            raise ValueError(f"claude --bg --resume did not continue {session_id}: {out.strip()[:200]}")
+        return listed
+
+
+class Tabs:
+    """The iTerm2 tab that is attached to a session: one small file per session, written by the tab
+    itself (attach.py). A background session does not know its tab, so the hook and the board read it
+    here. The tab can be closed: a reader must be ready for an id that iTerm2 no longer has."""
+
+    def __init__(self, paths: Paths):
+        self.dir = paths.cache_dir / "session-tabs"
+
+    def _file(self, session_id: str):
+        if str(uuid.UUID(session_id)) != session_id:
+            raise ValueError(f"session id {session_id!r} is not a UUID")
+        return self.dir / session_id
+
+    def get(self, session_id: str) -> str:
+        try:
+            return self._file(session_id).read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return ""
+
+    def set(self, session_id: str, iterm_session: str) -> None:
+        atomic_write(self._file(session_id), iterm_session)
+
+    def forget(self, session_id: str, iterm_session: str) -> None:
+        """The tab is gone. A newer tab of the same session stays."""
+        if self.get(session_id) == iterm_session:
+            self._file(session_id).unlink(missing_ok=True)

@@ -21,6 +21,7 @@ The design is in [`docs/design/`](docs/design/README.md).
 - A terminal board for an iTerm2 pane.
 - "My move": the cards whose next action is yours, each with the action as a command.
 - Sessions that know their card: one click opens or starts the Claude Code session of a task.
+- Sessions run in the background: a session goes on when you close its tab, and the card shows if it works or waits for you.
 - Tracks: for each PR of a card, where it stands with CI, the review bot, the reviewers, the merge queue, the sync PR and the backports.
 - PR families: the board finds the sync PR and the backports of a PR.
 - Summaries that background runs keep current.

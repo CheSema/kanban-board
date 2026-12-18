@@ -73,7 +73,12 @@ button:hover { border-color: var(--accent); }
 .sessions li { display: flex; gap: 4px; align-items: center; font-size: 12px; }
 .sessions li.dimmed { opacity: 0.5; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: 0 0 auto; }
-.dot.live { background: var(--green); }
+.dot.live, .dot.idle { background: var(--green); }
+.dot.working { background: var(--accent); }
+.dot.waits { background: var(--amber); }
+.sess-state { font-size: 11px; white-space: nowrap; margin-left: 4px; }
+.sess-state.working { color: var(--accent); }
+.sess-state.waits { color: var(--amber); font-weight: 600; }
 .sessions .role { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sessions .ago { color: var(--muted); font-size: 11px; }
 details.old { font-size: 11px; color: var(--muted); margin-top: 2px; }
