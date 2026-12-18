@@ -42,7 +42,8 @@ class ServerTest(unittest.TestCase):
         status, body = self.get("/api/report?since=2026-12-01&until=2026-12-31")
         data = json.loads(body)
         self.assertEqual((status, data["since"], data["until"]), (200, "2026-12-01", "2026-12-31"))
-        self.assertTrue(data["markdown"].startswith("# Work report 2026-12-01 – 2026-12-31"))
+        self.assertTrue(data["markdown"].startswith("# Work report 2026-12-01 – 2026-12-31"))    # the details
+        self.assertEqual(data["compact"]["lines"][0]["parts"][0]["text"], "No recorded work in this period.")
         self.assertIn("since", json.loads(self.get("/api/report")[1]))          # default: this week
         import urllib.error
         with self.assertRaises(urllib.error.HTTPError) as ctx:

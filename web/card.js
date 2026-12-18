@@ -163,6 +163,10 @@ function headerBlock(card, move) {
     statusBlock(card, false, ["Waiting", "Blocked"]),   // the next step, a wait and a block are in the box below
     moveBox(card, move),
     h("div", { class: "actions" },
+      // A posted review whose author answered: "Looked" says the user saw it and has nothing to add now.
+      card.look_again ? button("Looked", () => cardAct(card, "looked", {})
+        .then(r => { if (r) toast("Marked as looked at: the card waits for the next answer or push"); }),
+        { class: "primary", "data-help": `You saw it: ${card.look_again}. The card stops asking until the author answers again or pushes.` }) : null,
       session ? button("Open session", () => act("open", { session_id: session.id })) : null,
       button("New session", () => cardAct(card, "start", {})),
       button("Refresh", () => act("refresh", { card: card.id }).then(r => { if (r) toast("Refresh requested"); })),

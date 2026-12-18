@@ -18,7 +18,8 @@ from kanban.live import LiveRegistry
 from kanban.model import DEFAULT_PRIORITY, SIDE_STAGES, Card, row_of, stages_of
 from kanban.pages import card_pages
 from kanban.paths import Paths
-from kanban.prstatus import PRStatusCache, failing_key, gh_json, is_issue_url, is_pr_url, pr_left
+from kanban.moves import look_key
+from kanban.prstatus import PRStatusCache, card_prs, failing_key, gh_json, is_issue_url, is_pr_url, pr_left
 from kanban.refresher import read_status
 from kanban.sessions import SessionIndex
 from kanban.store import Store
@@ -203,7 +204,9 @@ class App:
         return card_pages(self.store.load(card_id)[0], self.prs)
 
     def report(self, since: Optional[str] = None, until: Optional[str] = None) -> dict:
-        """The work report for since..until (YYYY-MM-DD, both included; default: this week from Monday)."""
+        """The work report for since..until (YYYY-MM-DD, both included; default: this week from Monday):
+        `compact` is the weekly update (lines with links, and as Markdown and plain text), `markdown` the
+        details per card."""
         first, last = report.default_period(self.clock().astimezone())
         try:
             first = date.fromisoformat(since) if since else first
@@ -212,8 +215,10 @@ class App:
             raise ValueError("dates are YYYY-MM-DD") from None
         if last < first:
             raise ValueError("the period ends before it starts")
+        compact = report.compact(self.paths, self.store, self.prs, first, last)
         return {"since": first.isoformat(), "until": last.isoformat(),
-                "markdown": report.build(self.paths, self.store, first, last)}
+                "compact": dict(compact, markdown=report.to_markdown(compact), text=report.to_text(compact)),
+                "markdown": report.build(self.paths, self.store, first, last)}   # the details
 
     def _journal_pr_changes(self, own: list, before: dict) -> None:
         """What GitHub changed on the PRs of the user's work cards since the last read: for the report."""
@@ -431,6 +436,13 @@ class App:
             return self._mutate(p, lambda c: actions.set_summary(
                 c, actions.run_summary(p["text"], row_of(c.kind)) if by == "refresher" else p["text"], by,
                 actions.iso_now(now)))
+        if action == "looked":
+            # The user saw the author's answers on a review and has nothing to add now.
+            card = self.store.load(p["card"])[0]
+            s = next((x for x in (self.prs.cached(u) for u in card_prs(card)) if x is not None and x.state == "OPEN"), None)
+            if s is None or s.my_threads is None:
+                raise ValueError("the board has not read your review of this PR yet")
+            return self._mutate(p, lambda c: actions.set_looked(c, look_key(s)))
         if action == "fit":
             level = None if p["level"] == "clear" else p["level"]
             return self._mutate(p, lambda c: actions.set_fit(c, level, p.get("why") or ""))

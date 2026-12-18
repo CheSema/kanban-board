@@ -27,7 +27,7 @@ THREADS_QUERY = (
     " pullRequest(number: $number) { author { login } isDraft headRefOid isInMergeQueue mergeQueueEntry { position }"
     " reviewThreads(first: 100) { nodes { isResolved"
     " opener: comments(first: 1) { nodes { author { __typename login } } }"
-    " latest: comments(last: 1) { nodes { author { login } } } } }"
+    " latest: comments(last: 1) { nodes { author { login } createdAt } } } }"
     " latestReviews(first: 50) { nodes { state author { __typename login } commit { oid } } } } } }")
 
 
@@ -68,6 +68,7 @@ class PRStatus:
     my_review_old: bool = False
     my_threads: Optional[int] = None      # None: not read, or the user's login is not known
     my_answered: Optional[int] = None
+    my_latest: str = ""                   # the time of the newest answer in the user's unresolved threads
     title: str = ""                       # the title on GitHub, for the work report
     labels: list = field(default_factory=list)   # PR labels, lower case
 
@@ -162,10 +163,12 @@ def review_threads(answer: dict, me: str = "") -> dict:
         own = [t for t in pr["reviewThreads"]["nodes"] if not t.get("isResolved")
                and (_first_author(t.get("opener")).get("login") or "").lower() == me]
         review = next((r for r in reviews if r["author"]["login"].lower() == me), None)
+        answered = [t for t in own if (_first_author(t.get("latest")).get("login") or "").lower() != me]
+        last = lambda t: (((t.get("latest") or {}).get("nodes") or [{}])[0].get("createdAt") or "")
         mine = {"my_review": (review or {}).get("state") or "",
                 "my_review_old": bool(review and head and ((review.get("commit") or {}).get("oid") or head) != head),
-                "my_threads": len(own),
-                "my_answered": sum(1 for t in own if (_first_author(t.get("latest")).get("login") or "").lower() != me)}
+                "my_threads": len(own), "my_answered": len(answered),
+                "my_latest": max((last(t) for t in answered), default="")}
     entry = pr.get("mergeQueueEntry") or {}
     return {**mine, "bot_threads": bot, "human_threads": human, "changes_by": changes, "open_threads": unresolved,
             "in_queue": bool(pr.get("isInMergeQueue")), "queue_position": entry.get("position"),

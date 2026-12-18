@@ -7,7 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 from kanban.live import LiveRegistry
 from kanban.model import PRIORITIES, REVIEW_STAGES, SIDE_STAGES, WORK_STAGES, next_step, row_of
 from kanban import config
-from kanban.moves import KIND_WEIGHT, backport_items, families_of, look_again, my_move, stage_with_tracks, weight
+from kanban.moves import (KIND_WEIGHT, backport_items, families_of, look_again, look_reason, my_move, stage_with_tracks,
+                          weight)
 from kanban.refs import source_label
 from kanban.track import card_tracks
 from kanban.prstatus import (PRStatus, PRStatusCache, card_prs, failing_key, has_security_label, is_pr_url, pr_left, pr_state_label,
@@ -70,6 +71,8 @@ def _my_review(card, statuses: list):
     why = look_again(card, statuses)
     if why:
         return f"look again: {why}", "todo"
+    if look_reason(card, statuses):
+        return "you looked; waits for the next answer or push", "wait"
     if s.my_review == "APPROVED":
         return "you approved", "done"
     return "posted; the author's turn", "wait"
@@ -249,6 +252,7 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         "refresh": refresh_cards.get(card.id),
         "ci": _ci_line(card, statuses),
         "fit": card.fit, "fit_why": card.fit_why, "origin": card.origin,
+        "look_again": again,   # why a posted review is the user's move again; the page offers "Looked"
         "security": security,
         # What is left for the user on their own open PRs (work row only: a review card's PR is someone else's).
         "left": pr_left(card, statuses) if row_of(card.kind) == "work" else None,

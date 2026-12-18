@@ -515,6 +515,16 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(review_card(my_review_old=True)[0], [("look again: the author pushed after your review", "todo")])
         self.assertEqual(review_card(my_review_old=True, my_threads=0)[0], [("posted; the author's turn", "wait")])
         self.assertEqual(review_card(my_review="APPROVED", my_review_old=True), ([("you approved", "done")], None, []))
+        # "Looked": the user saw the answer and has nothing to add. The card waits for the next answer or push.
+        from kanban.moves import look_key
+        seen = dict(my_answered=1, my_latest="2026-12-16T10:00:00Z", head="H2")
+        key = look_key(PRStatus(url=pr, state="OPEN", review="", checks="pass", fetched=0.0, **seen))
+        self.assertEqual(review_card(dict(looked=key), **seen),
+                         ([("you looked; waits for the next answer or push", "wait")], None, []))
+        self.assertEqual(review_card(dict(looked=key), **dict(seen, my_latest="2026-12-17T08:00:00Z"))[2],
+                         ["Look again at #1: the author answered 1 of your threads"])          # one more answer
+        self.assertEqual(review_card(dict(looked=key), **dict(seen, head="H3", my_review_old=True))[2],
+                         ["Look again at #1: the author answered 1 of your threads"])          # a push after it
         self.assertEqual(review_card(my_threads=None, my_answered=None, my_review="")[0], None)   # not read: no row
 
     def test_backports_row_per_merged_pr_with_one_state_per_release(self):

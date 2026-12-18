@@ -75,6 +75,7 @@ class Card:
     origin: Optional[str] = None     # "suggested": found by the review search, not requested from the user
     fit: Optional[str] = None        # review cards: one of FITS
     fit_why: Optional[str] = None
+    looked: Optional[str] = None       # review cards: what the user saw of the author's answers (moves.look_key)
     archived: Optional[str] = None   # date the card was archived
     outcome: Optional[str] = None    # the annotation written when it was archived
 

@@ -16,15 +16,17 @@ def gh_answer(state="OPEN", review="", checks=(), head_ref=""):
 
 
 def threads_answer(author="me", threads=(), latest=(), queue_position=None, head="H1", draft=False):
-    """GraphQL answer: threads are (resolved, opener login, opener type, last commenter login); latest
+    """GraphQL answer: threads are (resolved, opener login, opener type, last commenter login[, its time]); latest
     reviews are (login, state) or (login, state, the commit they are about)."""
     reviews = [{"state": r[1], "author": {"__typename": "User", "login": r[0]},
                 "commit": {"oid": r[2] if len(r) > 2 else head}} for r in latest]
     return json.dumps({"data": {"repository": {"pullRequest": {
         "author": {"login": author}, "isInMergeQueue": queue_position is not None, "isDraft": draft, "headRefOid": head,
         "mergeQueueEntry": None if queue_position is None else {"position": queue_position, "state": "AWAITING_CHECKS"},
-        "reviewThreads": {"nodes": [{"isResolved": r, "opener": {"nodes": [{"author": {"__typename": t, "login": o}}]},
-                                     "latest": {"nodes": [{"author": {"login": l}}]}} for r, o, t, l in threads]},
+        "reviewThreads": {"nodes": [{"isResolved": t[0], "opener": {"nodes": [{"author": {"__typename": t[2], "login": t[1]}}]},
+                                     "latest": {"nodes": [{"author": {"login": t[3]},
+                                                           "createdAt": t[4] if len(t) > 4 else "2026-12-01T00:00:00Z"}]}}
+                                    for t in threads]},
         "latestReviews": {"nodes": reviews}}}}})
 
 
@@ -200,6 +202,12 @@ class PRStatusTest(unittest.TestCase):
         c.refresh_stale([PR1], now=1.0, threads_for={PR1})
         s = c.cached(PR1)
         self.assertEqual((s.my_review, s.my_review_old, s.my_threads, s.my_answered), ("COMMENTED", True, 2, 1))
+        # The time of the newest answer in the user's threads: a later answer is a new thing to look at.
+        self.threads = threads_answer(author="alice", head="H2", threads=[
+            (False, "me", "User", "alice", "2026-12-16T10:00:00Z"), (False, "me", "User", "alice", "2026-12-17T09:00:00Z"),
+            (False, "me", "User", "me", "2026-12-18T09:00:00Z"), (False, "bob", "User", "alice", "2026-12-19T09:00:00Z")])
+        c.refresh_stale([PR1], now=1.5, threads_for={PR1}, force=True)
+        self.assertEqual(c.cached(PR1).my_latest, "2026-12-17T09:00:00Z")
         c.me = lambda: ""                            # no login known: nothing to say about the user's review
         c.refresh_stale([PR1], now=2.0, threads_for={PR1}, force=True)
         s = c.cached(PR1)

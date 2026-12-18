@@ -74,5 +74,96 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(report.default_period(now), (date(2026, 12, 14), date(2026, 12, 16)))
 
 
+class CompactReportTest(unittest.TestCase):
+    """The report in the form of the weekly update: one line per PR, sections, the reviews on one line."""
+
+    def setUp(self):
+        from kanban.prstatus import PRStatus, PRStatusCache
+        self.paths = temp_paths(self)
+        self.store = Store(self.paths)
+        self.prs = PRStatusCache(self.paths, run_gh=lambda a: "")
+        self.PRStatus = PRStatus
+
+    def pr(self, n, state="OPEN", title="", repo="app", **kw):
+        url = f"https://github.com/example-org/{repo}/pull/{n}"
+        fields = dict(url=url, state=state, review="", checks="pass", fetched=0.0, title=title)
+        self.prs._entries[url] = self.PRStatus(**dict(fields, **kw))
+        return url
+
+    def card(self, cid, at="2026-12-15T09:00:00Z", by="session", **kw):
+        self.store.save(make_card(id=cid, updated=at, updated_by=by, created="2026-12-01T10:00:00Z", **kw), None)
+
+    def change(self, card_id, at, by="session", **fields):
+        card, mtime = self.store.load(card_id)
+        self.store.save(replace(card, updated=at, updated_by=by, **fields), mtime)
+
+    def merged(self, card_id, url, at="2026-12-17T11:00:00Z"):
+        journal.record(self.paths, {"time": at, "card": card_id, "title": "x", "kind": "fix", "by": "github",
+                                    "events": [{"what": "pr", "url": url, "change": "merged"}]})
+
+    def compact(self, since=date(2026, 12, 14), until=date(2026, 12, 20)):
+        return report.compact(self.paths, self.store, self.prs, since, until, tz=CET)
+
+    def test_one_line_per_pr_in_sections_and_the_reviews_on_one_line(self):
+        issue = "https://github.com/example-org/app-private/issues/5"
+        done = self.pr(7, "MERGED", "Keep the parts of a detached partition")
+        old = self.pr(6, "MERGED", "A fix that merged a month ago")
+        review = self.pr(8, title="Count the bytes that move off a disk", human_reviewers=["bob"])
+        failing = self.pr(9, title="Limit the retries of a lost connection", checks="fail")
+        self.card("a", title="[SECURITY] Parts are lost", kind="security", stage="pr", priority="P0", source=issue,
+                  links=[old, done, review])
+        self.merged("a", done)
+        self.card("b", title="Retries hide a lost connection", stage="pr", priority="P1", links=[failing])
+        self.card("c", title="Slow merges on a big table", kind="escalation", stage="investigate", priority="P1",
+                  source="https://github.com/example-org/escalations/issues/3")
+        self.card("d", title="A design for the new reader", kind="feature", stage="design", priority="P2")
+        self.card("e", title="Nobody touched this", stage="code", by="refresher")
+        self.card("f", title="Only triaged", stage="backlog")
+        mine = self.pr(21, title="Somebody's PR")
+        self.card("r1", title="Review 21", kind="review", stage="reviewing", source=mine)
+        self.change("r1", "2026-12-16T10:00:00Z", stage="posted")
+        self.card("r2", title="Review 22", kind="review", stage="to-review", source=self.pr(22))   # not reviewed yet
+        self.card("r3", title="Review 23", kind="review", stage="reviewing", source=self.pr(23, repo="app-private"))
+        self.change("r3", "2026-12-18T10:00:00Z", stage="posted")
+        out = self.compact()
+        self.assertEqual(report.to_markdown(out), """Merged:
+• Keep the parts of a detached partition: [#7](https://github.com/example-org/app/pull/7) ([private#5](https://github.com/example-org/app-private/issues/5))
+Ongoing:
+• Count the bytes that move off a disk: [#8](https://github.com/example-org/app/pull/8) ([private#5](https://github.com/example-org/app-private/issues/5)) — in review
+• Limit the retries of a lost connection: [#9](https://github.com/example-org/app/pull/9) — CI
+Escalations and incidents:
+• [ESC 3](https://github.com/example-org/escalations/issues/3): Slow merges on a big table — investigate
+Other:
+• A design for the new reader — design
+Reviews: [#21](https://github.com/example-org/app/pull/21), [private#23](https://github.com/example-org/app-private/pull/23)
+""")
+        self.assertEqual(report.to_text(out).splitlines()[1],
+                         "• Keep the parts of a detached partition: #7 (private#5)")
+        self.assertEqual((out["since"], out["until"]), ("2026-12-14", "2026-12-20"))
+
+    def test_states_of_an_open_pr_and_the_title_of_the_card_when_github_gave_none(self):
+        states = [("draft", dict(draft=True)), ("merge queue", dict(in_queue=True)), ("approved", dict(review="APPROVED")),
+                  ("in review", dict(human_threads=1)), ("CI", dict(checks="fail")), ("waiting for review", {})]
+        links = [self.pr(30 + i, **kw) for i, (_, kw) in enumerate(states)]
+        self.card("a", title="The card title", stage="pr", links=links)
+        lines = report.to_text(self.compact()).splitlines()
+        self.assertEqual(lines, ["Ongoing:"] + [f"• The card title: #{30 + i} — {word}" for i, (word, _) in enumerate(states)])
+
+    def test_a_longer_period_says_so_and_an_empty_one_too(self):
+        self.card("a", title="A", stage="pr", links=[self.pr(7, title="The fix")])
+        text = report.to_text(self.compact(since=date(2026, 12, 7)))
+        self.assertEqual(text.splitlines()[:2], ["For 2 weeks:", "Ongoing:"])
+        self.assertEqual(report.to_text(self.compact(date(2026, 11, 2), date(2026, 11, 8))), "No recorded work in this period.\n")
+
+    def test_an_archived_card_keeps_its_merged_pr_in_the_report(self):
+        url = self.pr(7, "MERGED", "The fix")
+        self.card("z", title="Done thing", stage="done", links=[url])
+        self.merged("z", url)
+        card, mtime = self.store.load("z")
+        self.store.archive(replace(card, archived="2026-12-18", outcome="Merged.", updated="2026-12-18T15:00:00Z",
+                                   updated_by="session"), mtime)
+        self.assertEqual(report.to_text(self.compact()), "Merged:\n• The fix: #7\n")
+
+
 if __name__ == "__main__":
     unittest.main()

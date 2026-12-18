@@ -1,14 +1,19 @@
-"""The work report: what the user worked on in a period, as Markdown, from the journal of card changes.
+"""The work report: what the user worked on in a period, from the journal of card changes.
 
 A card is in the report when the user, a session or GitHub (a PR of the card merged, was approved...)
-changed it in the period. What only the board did (the intake, the review search, the refresher) is
-counted at the end. The report is raw material: the user turns it into the text they send.
+changed it in the period. Two forms:
+
+- compact: the weekly update as people post it: one line per PR in the sections Merged and Ongoing,
+  escalations and incidents without a PR, other work without a PR, and the reviews on one line.
+- build: the details, as Markdown: one section per card with its stage moves, PR events and last note.
+  What only the board did (the intake, the review search, the refresher) is counted at the end.
 """
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Optional
 
 from kanban import journal
-from kanban.model import PRIORITIES
+from kanban.model import PRIORITIES, row_of
+from kanban.moves import families_of
 from kanban.paths import Paths
 from kanban.prstatus import pr_ref
 from kanban.store import Store
@@ -128,3 +133,98 @@ def build(paths: Paths, store: Store, since: date, until: date, tz: Optional[tzi
     if also:
         out += ["## Also", *also, ""]
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------------- the compact form
+
+QUIET_STAGES = ("new", "backlog", "deferred", "blocked")   # a card that only sits there is no work of the week
+
+
+def _pr_state(s) -> str:
+    """One word for where an open PR stands."""
+    if s.draft:
+        return "draft"
+    if s.in_queue:
+        return "merge queue"
+    if s.review == "APPROVED":
+        return "approved"
+    if s.human_reviewers or s.human_threads or s.human_answered or s.changes_by:
+        return "in review"
+    return "CI" if s.checks == "fail" else "waiting for review"
+
+
+def _own_cards(by_card: dict) -> list:
+    """The cards that the user, a session or GitHub changed (not only the board)."""
+    return [card_id for card_id, es in by_card.items()
+            if any(e["by"] in OWN or ev["what"] in ("pr", "archived") for e in es for ev in e["events"])]
+
+
+def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optional[tzinfo] = None) -> dict:
+    """The weekly update for since..until: {"since", "until", "lines"}. A line is {"kind": "note", "label"
+    or "item", "parts": [{"text", "url" (may be absent)}]}. `prs` gives the state and the title of a PR
+    (PRStatusCache); a PR without a title there takes the title of its card."""
+    entries = journal.read(paths, _utc(since, tz), _utc(until + timedelta(days=1), tz))
+    by_card = {}
+    for e in entries:
+        by_card.setdefault(e["card"], []).append(e)
+    cards = {card_id: _card(store, card_id) for card_id in _own_cards(by_card)}
+    cards = {card_id: card for card_id, card in cards.items() if card is not None}
+    order = sorted(cards, key=lambda cid: (PRIORITIES.index(cards[cid].priority), cards[cid].title.lower()))
+    link = lambda url: {"text": pr_ref(url), "url": url}
+    merged, ongoing, duty, other, reviews = [], [], [], [], []
+    for card_id in order:
+        card, events = cards[card_id], [(e["by"], ev) for e in by_card[card_id] for ev in e["events"]]
+        if row_of(card.kind) == "review":
+            pr = card.source or next((u for u in card.links if "/pull/" in u), None)
+            if pr and any(by in OWN and ev["what"] == "stage" and ev["to"] == "posted" for by, ev in events):
+                reviews.append(link(pr))
+            continue
+        ref = [{"text": " ("}, {"text": source_label(card.source), "url": card.source}, {"text": ")"}] if card.source else []
+        merged_now = {ev["url"].rstrip("/") for _, ev in events if ev["what"] == "pr" and ev["change"] == "merged"}
+        listed = False
+        for family in families_of(card, prs, None, None):   # the PRs themselves, not their sync PRs or backports
+            url = family["url"]
+            s = prs.cached(url)
+            head = [{"text": f"• {s.title if s is not None and s.title else card.title}: "}, link(url), *ref]
+            if url in merged_now:
+                merged.append(head)
+            elif s is not None and s.state == "OPEN":
+                ongoing.append(head + [{"text": f" — {_pr_state(s)}"}])
+            else:
+                continue
+            listed = True
+        if listed or card.stage in QUIET_STAGES or not any(by in OWN for by, _ in events):
+            continue
+        if card.kind in ("escalation", "incident") and card.source:
+            duty.append([{"text": "• "}, {"text": source_label(card.source), "url": card.source},
+                         {"text": f": {card.title} — {card.stage}"}])
+        else:
+            other.append([{"text": f"• {card.title}"}, *ref, {"text": f" — {card.stage}"}])
+    lines = []
+    for label, items in (("Merged:", merged), ("Ongoing:", ongoing), ("Escalations and incidents:", duty), ("Other:", other)):
+        if items:
+            lines.append({"kind": "label", "parts": [{"text": label}]})
+            lines += [{"kind": "item", "parts": parts} for parts in items]
+    if reviews:
+        parts = [{"text": "Reviews: "}]
+        for i, r in enumerate(reviews):
+            parts += ([{"text": ", "}] if i else []) + [r]
+        lines.append({"kind": "item", "parts": parts})
+    days = (until - since).days + 1
+    if not lines:
+        lines = [{"kind": "note", "parts": [{"text": "No recorded work in this period."}]}]
+    elif days > 7:
+        lines.insert(0, {"kind": "note", "parts": [{"text": f"For {-(-days // 7)} weeks:"}]})
+    return {"since": since.isoformat(), "until": until.isoformat(), "lines": lines}
+
+
+def to_markdown(report: dict) -> str:
+    """The compact report with Markdown links."""
+    return "".join("".join(f"[{p['text']}]({p['url']})" if p.get("url") else p["text"] for p in line["parts"]) + "\n"
+                   for line in report["lines"])
+
+
+def to_text(report: dict) -> str:
+    """The compact report as plain text: the short references, no addresses."""
+    return "".join("".join(p["text"] for p in line["parts"]) + "\n" for line in report["lines"])
+

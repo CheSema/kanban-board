@@ -35,8 +35,15 @@ def backport_items(card, families: list) -> list:
     return items
 
 
-def look_again(card, statuses: list):
-    """Why a review that the user posted is the user's move again, or None: the author answered threads of
+def look_key(s) -> str:
+    """What the user sees of the author's side on a PR they review: the head commit, the time of the
+    newest answer in the user's threads, and how many of these threads have an answer. "Looked" stores
+    it on the card; a new answer or a new push changes it."""
+    return f"{s.head}|{s.my_latest}|{s.my_answered}"
+
+
+def look_reason(card, statuses: list):
+    """(why a posted review needs the user again, its look key) or None: the author answered threads of
     the user, or pushed after a review that did not approve."""
     if row_of(card.kind) != "review" or card.stage not in ("posted", "merge-queue"):
         return None
@@ -44,10 +51,17 @@ def look_again(card, statuses: list):
     if s is None or s.my_threads is None:
         return None
     if s.my_answered:
-        return f"the author answered {s.my_answered} of your threads"
+        return f"the author answered {s.my_answered} of your threads", look_key(s)
     if s.my_review and s.my_review != "APPROVED" and s.my_review_old and s.my_threads:
-        return "the author pushed after your review"
+        return "the author pushed after your review", look_key(s)
     return None
+
+
+def look_again(card, statuses: list):
+    """Why a review that the user posted is the user's move again, or None. None also when the user
+    marked it "looked" and nothing came after that."""
+    found = look_reason(card, statuses)
+    return None if found is None or card.looked == found[1] else found[0]
 
 
 _NOT_MY_MOVE = ("done", "taken", "backlog", "watch", "posted", "merge-queue")

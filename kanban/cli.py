@@ -88,9 +88,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("refresher", help="print the refresher status")
     sub.add_parser("activity", help="list the last refresh and intake runs, newest first")
     sub.add_parser("prs", help="ask the board server to re-read every open PR and issue now")
-    s = sub.add_parser("report", help="what you worked on in a period, as Markdown (default: this week from Monday)")
+    s = sub.add_parser("report", help="the weekly update: what you worked on in a period (default: this week from Monday)")
     s.add_argument("--since", help="first day, YYYY-MM-DD")
     s.add_argument("--until", help="last day, YYYY-MM-DD")
+    s.add_argument("--details", action="store_true", help="one section per card with its stage moves, PR events and note")
     s = sub.add_parser("intake", help="look for new tasks now (asks the board server; --now runs it here)")
     s.add_argument("--now", action="store_true")
     s = sub.add_parser("reviews", help="look for suggested reviews now (asks the board server; --now runs it here)")
@@ -99,6 +100,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("card")
     s.add_argument("verdict", choices=["related", "unrelated", "clear"])
     s.add_argument("note", nargs="?", default="")
+    s = sub.add_parser("looked", help="a review card: you saw the author's answers; wait for the next answer or push")
+    s.add_argument("card")
     s = sub.add_parser("fit", help="how well a review card fits you: must, best, ok, no, or clear")
     s.add_argument("card")
     s.add_argument("level", choices=["must", "best", "ok", "no", "clear"])
@@ -184,6 +187,8 @@ def _run(args, app) -> int:
         if args.all == bool(args.card):
             raise ValueError("give a card id or --all")
         print(app.act("refresh", {"all": True} if args.all else {"card": args.card})["requested"])
+    elif cmd == "looked":
+        app.act("looked", {"card": args.card})
     elif cmd == "fit":
         app.act("fit", {"card": args.card, "level": args.level, "why": args.why})
     elif cmd == "ci":
@@ -204,7 +209,8 @@ def _run(args, app) -> int:
             app.act("reviews", {})
             print("requested; the board server runs it within 15 s")
     elif cmd == "report":
-        sys.stdout.write(app.report(args.since, args.until)["markdown"])
+        found = app.report(args.since, args.until)
+        sys.stdout.write(found["markdown"] if args.details else found["compact"]["markdown"])
     elif cmd == "prs":
         app.act("prs", {})
         print("requested; the board server re-reads the open PRs within 15 s")

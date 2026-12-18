@@ -308,6 +308,27 @@ class CliTest(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             calls.clear()
 
+    def test_looked_marks_what_the_user_saw_on_a_review(self):
+        from kanban.prstatus import PRStatus
+        pr = "https://github.com/example-org/app/pull/5"
+        self.run_cli("new", "Review 5", "--kind", "review", "--id", "r", "--source", pr, "--stage", "posted")
+        self.assertEqual(self.run_cli("looked", "r")[0], 1)                 # the board has not read the PR yet
+        self.app.prs._entries[pr] = PRStatus(url=pr, state="OPEN", review="", checks="pass", fetched=0.0, head="H2",
+                                             my_review="COMMENTED", my_threads=1, my_answered=1,
+                                             my_latest="2026-12-16T10:00:00Z")
+        self.assertEqual(self.run_cli("looked", "r")[0], 0)
+        self.assertEqual(self.card("r").looked, "H2|2026-12-16T10:00:00Z|1")
+        self.run_cli("new", "Work", "--kind", "fix", "--id", "w")
+        self.assertEqual(self.run_cli("looked", "w")[0], 1)                 # only a review card
+
+    def test_report_prints_the_weekly_update_and_the_details_on_request(self):
+        self.run_cli("new", "Work of the week", "--kind", "feature", "--id", "w", "--stage", "design")
+        code, out, _ = self.run_cli("report")
+        self.assertEqual((code, out), (0, "Other:\n• Work of the week — design\n"))
+        code, out, _ = self.run_cli("report", "--details")
+        self.assertTrue(out.startswith("# Work report "))
+        self.assertIn("## Work of the week (feature", out)
+
     def test_pr_changes_of_work_cards_go_to_the_journal(self):
         from kanban import journal
         state = {"state": "OPEN", "review": ""}
@@ -338,11 +359,11 @@ class CliTest(unittest.TestCase):
         from datetime import datetime, timezone
         self.app.clock = lambda: datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
         self.run_cli("new", "Fix it", "--kind", "fix", "--id", "t")
-        code, out, _ = self.run_cli("report", "--since", "2026-12-01", "--until", "2026-12-31")
+        code, out, _ = self.run_cli("report", "--details", "--since", "2026-12-01", "--until", "2026-12-31")
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith("# Work report 2026-12-01 – 2026-12-31\n"))
         self.assertIn("## Fix it (fix, P2)", out)
-        self.assertTrue(self.run_cli("report")[1].startswith("# Work report 2026-12-14 – 2026-12-16"))   # this week
+        self.assertTrue(self.run_cli("report", "--details")[1].startswith("# Work report 2026-12-14 – 2026-12-16"))   # this week
         self.assertEqual(self.run_cli("report", "--since", "12/01/2026")[0], 1)
 
     def test_new_card_from_a_source_asks_for_a_refresh_and_opens_an_existing_one(self):

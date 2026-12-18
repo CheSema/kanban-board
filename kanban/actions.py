@@ -206,6 +206,13 @@ def archive(card: Card, outcome: str, on: date) -> Card:
     return _checked(_copy(card, archived=on.isoformat(), outcome=text, waiting_for=None, waiting_since=None))
 
 
+def set_looked(card: Card, key: str) -> Card:
+    """Mark what the user saw of the author's answers on a review (moves.look_key)."""
+    if card.kind != "review":
+        raise ValueError(f"card {card.id!r} is a {card.kind} card: only a review card can be marked as looked at")
+    return _checked(_copy(card, looked=key))
+
+
 def set_fit(card: Card, level: Optional[str], why: str) -> Card:
     """How well a review fits the user; None clears it. Only review cards have a fit."""
     if level is None:
