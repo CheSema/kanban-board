@@ -89,6 +89,9 @@ function cardView(data) {
     h("div", { class: "title" }, card.title),
     statusRows(data),
     h("div", { class: "buttons" },
+      // A review you posted whose author answered: "Looked" says you saw it and have nothing to add now.
+      card.look_again ? h("button", { class: "suggest", title: `You saw it: ${card.look_again}. The card stops asking until the author answers again or pushes.`,
+        onclick: () => run("Marked as looked at", "looked", { card: card.id, mtime_ns: card.mtime_ns }) }, "Looked") : null,
       h("button", { onclick: () => openBoardPage(`/card/${card.id}`) }, "Open card"),
       h("button", { title: "Read the sources again and write a new summary",
         onclick: () => run("Refresh requested", "refresh", { card: card.id }) }, "Refresh"),

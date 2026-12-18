@@ -56,6 +56,7 @@ For a page with a card the popup shows:
 
 - The card ID, the kind, the priority, the stage, and "my move" when the move is the user's.
 - The title, the next step, the status rows of the card (the tracks, "Blocked", "Waiting"), and the user's move when it is not the next step.
+- "Looked", on a review that says "look again": the user saw the answers; the card waits for the next answer or push (see `prs.md`).
 - "Open card": the card page. A tab that shows it already comes to the front.
 - "Refresh": a new summary run.
 - "Open session", or "New session" when the card has no session to open.

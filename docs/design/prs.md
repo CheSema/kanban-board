@@ -153,7 +153,7 @@ A review card in `posted` or `merge-queue` shows a row "Review":
 
 "Look again" is a move of the user. It is in "My move" also when the card has a waiting flag: the wait is over.
 
-"Looked" ends it without a reply on GitHub: the button on the card page, or `board looked <card>`.
+"Looked" ends it without a reply on GitHub: the button on the card of the board, on the card page and in the popup of the Chrome extension, or `board looked <card>`.
 The board stores on the card what the user saw (`looked`): the head commit of the PR, the time of the newest answer in the threads of the user, and the count of answered threads (`look_key` in `kanban/moves.py`).
 "Look again" comes back when one of the three changes: a new answer or a new push.
 For a card in `posted` the board suggests the stage `reviewing`.

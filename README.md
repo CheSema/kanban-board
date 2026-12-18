@@ -142,6 +142,7 @@ Install: in Chrome open `chrome://extensions`, turn on "Developer mode", choose 
 - The toolbar button has a dot when the page of the tab has a card. The page is a GitHub issue or PR, also its sub-pages such as `/files`. The dot is red when the next move on that card is yours.
 - A click opens a popup with the card: stage, next step, the status rows (the tracks of its PRs), your move, and the summary.
 - The buttons of the popup:
+  - "Looked", on a review of yours that says "look again".
   - "Open card": the card page. A tab that shows it already comes to the front.
   - "Refresh": a new summary.
   - "Open session" or "New session".
