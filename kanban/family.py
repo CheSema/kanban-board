@@ -110,6 +110,19 @@ class SyncCache:
                       for o, e in self._entries.items())
 
 
+def is_derived(url: str, status) -> bool:
+    """A sync PR or a backport: the same change as another PR, carried to another repository or release.
+    `status` is the PRStatus of the PR (its head branch says it); None: not known, so no."""
+    if status is None or not status.head_ref:
+        return False
+    cfg = config.get()
+    if re.match(cfg.backport_head, status.head_ref):
+        return True
+    m = _PR_PARTS.match(url.rstrip("/"))
+    return bool(cfg.sync_head and cfg.sync_repo and m and f"{m.group(1)}/{m.group(2)}" == cfg.sync_repo
+                and re.match(cfg.sync_head, status.head_ref))
+
+
 def card_families(card, prs, syncs, backports) -> list:
     """The PR families of a work card, in the order of its links:
     {"url": the PR, "backports": [release states], "sync": None or {"url", "state", "checks", "failed",

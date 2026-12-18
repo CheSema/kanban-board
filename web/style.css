@@ -31,6 +31,10 @@ button.primary:hover { filter: brightness(1.1); }
 .report-compact a { color: var(--accent); }
 .rp-label { font-weight: 600; margin-top: 6px; }
 .rp-note { color: var(--muted); }
+.rp-drop { visibility: hidden; border: none; background: none; color: var(--muted); padding: 0 6px; font-size: 13px; }
+.rp-item:hover .rp-drop, .rp-reviews:hover .rp-drop { visibility: visible; }
+.rp-drop:hover { color: var(--red); }
+.rp-size { color: var(--muted); font-size: 12px; }
 .summary-controls { justify-content: flex-start; align-items: center; margin: 0 0 8px; }
 .summary-state { color: var(--muted); font-size: 12px; margin-left: 8px; }
 button:hover { border-color: var(--accent); }

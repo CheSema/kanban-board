@@ -125,6 +125,8 @@ class CompactReportTest(unittest.TestCase):
         self.card("r2", title="Review 22", kind="review", stage="to-review", source=self.pr(22))   # not reviewed yet
         self.card("r3", title="Review 23", kind="review", stage="reviewing", source=self.pr(23, repo="app-private"))
         self.change("r3", "2026-12-18T10:00:00Z", stage="posted")
+        self.card("r4", title="A review of the user's own PR", kind="review", stage="reviewing", source=failing)
+        self.change("r4", "2026-12-18T11:00:00Z", stage="posted")       # own work, listed above: not a review
         out = self.compact()
         self.assertEqual(report.to_markdown(out), """Merged:
 • Keep the parts of a detached partition: [#7](https://github.com/example-org/app/pull/7) ([private#5](https://github.com/example-org/app-private/issues/5))
@@ -132,7 +134,7 @@ Ongoing:
 • Count the bytes that move off a disk: [#8](https://github.com/example-org/app/pull/8) ([private#5](https://github.com/example-org/app-private/issues/5)) — in review
 • Limit the retries of a lost connection: [#9](https://github.com/example-org/app/pull/9) — CI
 Escalations and incidents:
-• [ESC 3](https://github.com/example-org/escalations/issues/3): Slow merges on a big table — investigate
+• [ESC 3](https://github.com/example-org/escalations/issues/3): Slow merges on a big table — investigating
 Other:
 • A design for the new reader — design
 Reviews: [#21](https://github.com/example-org/app/pull/21), [private#23](https://github.com/example-org/app-private/pull/23)
@@ -148,6 +150,13 @@ Reviews: [#21](https://github.com/example-org/app/pull/21), [private#23](https:/
         self.card("a", title="The card title", stage="pr", links=links)
         lines = report.to_text(self.compact()).splitlines()
         self.assertEqual(lines, ["Ongoing:"] + [f"• The card title: #{30 + i} — {word}" for i, (word, _) in enumerate(states)])
+
+    def test_a_card_without_a_pr_says_where_it_stands_in_plain_words(self):
+        words = {"investigate": "investigating", "design": "design", "code": "in progress", "watch": "watching", "done": "done"}
+        for i, stage in enumerate(words):
+            self.card(f"c{i}", title=f"Card {i}", kind="feature", stage=stage, priority="P2")
+        self.assertEqual(report.to_text(self.compact()).splitlines(),
+                         ["Other:"] + [f"• Card {i} — {word}" for i, word in enumerate(words.values())])
 
     def test_a_longer_period_says_so_and_an_empty_one_too(self):
         self.card("a", title="A", stage="pr", links=[self.pr(7, title="The fix")])
@@ -166,6 +175,17 @@ Reviews: [#21](https://github.com/example-org/app/pull/21), [private#23](https:/
                   links=[self.pr(10, "MERGED", "A fix that the board saw only merged", merged_at="2026-12-15T12:00:00Z")])
         self.assertEqual(report.to_text(self.compact()), "Merged:\n• One fix for two issues: #7\n"
                          "• Merged at the end of Sunday: #8\n• A fix that the board saw only merged: #10\n")
+
+    def test_a_sync_pr_or_a_backport_is_not_a_line_of_its_own(self):
+        # Their PR may be on another card, or on none: they are still the same change, not new work.
+        sync = self.pr(50, "MERGED", "[Sync] 7: The fix", repo="app-private", head_ref="sync/pr/7", merged_at="2026-12-16T08:00:00Z")
+        backport = self.pr(61, "MERGED", "Backport #50 to 26.12: The fix", repo="app-private",
+                           head_ref="backport/release/26.12/50", merged_at="2026-12-17T08:00:00Z")
+        real = self.pr(7, "MERGED", "The fix", merged_at="2026-12-15T08:00:00Z")
+        self.card("a", title="The issue", stage="done", links=[real])
+        self.card("b", title="Follow the sync and the backport", stage="watch", links=[sync, backport])
+        self.assertEqual(report.to_text(self.compact()),
+                         "Merged:\n• The fix: #7\nOther:\n• Follow the sync and the backport — watching\n")
 
     def test_an_archived_card_keeps_its_merged_pr_in_the_report(self):
         url = self.pr(7, "MERGED", "The fix")

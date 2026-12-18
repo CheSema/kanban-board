@@ -337,7 +337,10 @@ A section without items is left out. A PR that is on two cards has one line. A p
 A PR counts as merged in the period by its merge time on GitHub. When the board has no merge time yet, the day the board noticed the merge counts.
 A card that nobody changed in the period is in the report when one of its PRs merged in the period.
 The title of a line is the title of the PR on GitHub; without it, the title of the card.
-Only the PRs themselves are listed, not their sync PRs or backports.
+Only the PRs themselves are listed. A sync PR or a backport has no line, also when its PR is on another card or on none.
+A review card about one of the user's own PRs is not in "Reviews".
+A card without a PR says where it stands in plain words: `investigating`, `in progress`, `watching`, `design`, `done`.
+In the dialog, every line has a "×" that takes it out of the copy; a section that loses all its lines goes too. The lines come back when the report opens again.
 
 The details are the long form: `board report --details`, the `markdown` field of `GET /api/report`, and the "Details" button.
 They have one section for each card that the user, a session or GitHub changed in the period, by priority. A section has:

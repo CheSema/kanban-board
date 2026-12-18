@@ -22,6 +22,7 @@ _PR_PARTS = re.compile(r"^https://github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)/?$"
 TTL_DONE = 6 * 3600   # a merged or closed PR or issue rarely changes
 TTL_SLOW = 3600       # links the caller marks slow (untriaged suggestions)
 FETCH_WORKERS = 8     # links read from GitHub at the same time
+READ_VERSION = 2      # raise it when a read takes new fields: older PR entries are then read again at once
 THREADS_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
     " pullRequest(number: $number) { author { login } isDraft headRefOid isInMergeQueue mergeQueueEntry { position }"
@@ -71,6 +72,7 @@ class PRStatus:
     my_latest: str = ""                   # the time of the newest answer in the user's unresolved threads
     title: str = ""                       # the title on GitHub, for the work report
     merged_at: str = ""                   # when a PR merged (ISO, UTC), for the work report
+    read_version: int = 0                 # READ_VERSION of the code that read this entry
     labels: list = field(default_factory=list)   # PR labels, lower case
 
 
@@ -205,6 +207,8 @@ class PRStatusCache:
         return self._entries.get(url.rstrip("/"))
 
     def _ttl(self, old: Optional[PRStatus], url: str, slow) -> float:
+        if old is not None and old.kind == "pr" and old.read_version < READ_VERSION:
+            return 0   # read before the board took the fields of this version (the title, the merge time)
         if old is not None and old.state not in ("OPEN", ""):
             return TTL_DONE
         return TTL_SLOW if url in slow else self.ttl
@@ -232,7 +236,7 @@ class PRStatusCache:
                         reviews=len(data.get("reviews") or []), checks_total=total,
                         checks_pending=pending, checks_failed=failed,
                         head_ref=data.get("headRefName") or "", title=data.get("title") or "",
-                        merged_at=data.get("mergedAt") or "",
+                        merged_at=data.get("mergedAt") or "", read_version=READ_VERSION,
                         labels=[(l.get("name") or "").lower() for l in data.get("labels") or []],
                         **threads)
 

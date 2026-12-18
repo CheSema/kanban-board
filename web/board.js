@@ -317,11 +317,11 @@ function reportHtml(lines) {
     : escapeHtml(p.text)).join("")).join("<br>");
 }
 
-async function copyReport(compact) {
+async function copyReport(lines) {
   try {
     await navigator.clipboard.write([new ClipboardItem({
-      "text/html": new Blob([reportHtml(compact.lines)], { type: "text/html" }),
-      "text/plain": new Blob([compact.text], { type: "text/plain" }),
+      "text/html": new Blob([reportHtml(lines)], { type: "text/html" }),
+      "text/plain": new Blob([lines.map(line => line.parts.map(p => p.text).join("")).join("\n") + "\n"], { type: "text/plain" }),
     })]);
     toast("Report copied: paste it into the Slack thread, the links stay");
   } catch (e) { toast(`Copy failed: ${e}`); }
@@ -343,9 +343,20 @@ async function showReport(since, until, details = false) {
   const to = h("input", { type: "date", value: data.until });
   const period = (label, which, help) => h("button", { type: "button", "data-help": help,
     onclick: () => showReport(...reportPeriod(which), details) }, label);
-  const compact = h("div", { class: "report-compact" }, data.compact.lines.map(line =>
-    h("div", { class: `rp-${line.kind}` }, line.parts.map(p => p.url
-      ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.text) : p.text))));
+  // The lines of this copy: the user takes out what does not belong in the update before the copy.
+  let lines = data.compact.lines.slice();
+  const compact = h("div", { class: "report-compact" });
+  const size = h("span", { class: "rp-size" });
+  const draw = () => {
+    lines = lines.filter((line, i) => line.kind !== "label" || (lines[i + 1] && lines[i + 1].kind === "item"));
+    compact.replaceChildren(...lines.map(line => h("div", { class: `rp-${line.kind}` },
+      line.parts.map(p => p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.text) : p.text),
+      line.kind === "item" || line.kind === "reviews" ? h("button", { class: "rp-drop", type: "button",
+        "data-help": "Take this line out of the copy. It comes back when you open the report again.",
+        onclick: () => { lines = lines.filter(l => l !== line); draw(); } }, "×") : null)));
+    size.textContent = `${lines.length} lines`;
+  };
+  draw();
   d.replaceChildren(
     h("h2", {}, "Week report"),
     h("div", { class: "actions" },
@@ -360,7 +371,8 @@ async function showReport(since, until, details = false) {
         ? h("button", { type: "button", onclick: () => navigator.clipboard.writeText(data.markdown)
             .then(() => toast("Details copied"), e => toast(`Copy failed: ${e}`)) }, "Copy details")
         : h("button", { type: "button", class: "primary", "data-help": "Copy the report with its links. Paste it into the thread of the weekly reminder.",
-            onclick: () => copyReport(data.compact) }, "Copy for Slack"),
+            onclick: () => copyReport(lines) }, "Copy for Slack"),
+      details ? null : size,
       h("button", { type: "button", "data-help": details ? "Back to the short form." : "One section per card: stage moves, PR events, the last note.",
         onclick: () => showReport(data.since, data.until, !details) }, details ? "Short form" : "Details"),
       h("button", { type: "button", onclick: () => d.close() }, "Close")));

@@ -13,6 +13,7 @@ from typing import Optional
 
 from kanban import journal
 from kanban.model import PRIORITIES, row_of
+from kanban.family import is_derived
 from kanban.moves import families_of
 from kanban.paths import Paths
 from kanban.prstatus import pr_ref
@@ -138,6 +139,9 @@ def build(paths: Paths, store: Store, since: date, until: date, tz: Optional[tzi
 # ---------------------------------------------------------------------------------- the compact form
 
 QUIET_STAGES = ("new", "backlog", "deferred", "blocked")   # a card that only sits there is no work of the week
+# Where a card without a PR stands, in the words of a report.
+STAGE_WORDS = {"investigate": "investigating", "code": "in progress", "watch": "watching", "pr": "PR open",
+               "review": "in review", "merge-queue": "merge queue"}
 
 
 def _pr_state(s) -> str:
@@ -160,8 +164,8 @@ def _own_cards(by_card: dict) -> list:
 
 
 def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optional[tzinfo] = None) -> dict:
-    """The weekly update for since..until: {"since", "until", "lines"}. A line is {"kind": "note", "label"
-    or "item", "parts": [{"text", "url" (may be absent)}]}. `prs` gives the state and the title of a PR
+    """The weekly update for since..until: {"since", "until", "lines"}. A line is {"kind": "note", "label",
+    "item" or "reviews", "parts": [{"text", "url" (may be absent)}]}. `prs` gives the state and the title of a PR
     (PRStatusCache); a PR without a title there takes the title of its card."""
     first, end = _utc(since, tz), _utc(until + timedelta(days=1), tz)
     entries = journal.read(paths, first, end)
@@ -176,20 +180,26 @@ def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optio
         s = prs.cached(url)
         return first <= s.merged_at < end if s is not None and s.merged_at else url in noticed
 
+    # A sync PR or a backport that merged is no reason to list a card that nobody touched.
+    real_merge = lambda f: not is_derived(f["url"], prs.cached(f["url"])) and merged_in_period(f["url"], set())
     # Also a card that nobody touched in the period, when one of its PRs merged in it.
     for card, _ in store.load_all().cards:
         if card.id not in cards and row_of(card.kind) == "work" and any(
-                merged_in_period(f["url"], set()) for f in families_of(card, prs, None, None)):
+                real_merge(f) for f in families_of(card, prs, None, None)):
             cards[card.id] = card
     order = sorted(cards, key=lambda cid: (PRIORITIES.index(cards[cid].priority), cards[cid].title.lower()))
     link = lambda url: {"text": pr_ref(url), "url": url}
+    # The PRs of the user's own work: a review card about one of them is not a review of somebody's work.
+    own_prs = {f["url"] for card, _ in store.load_all().cards if row_of(card.kind) == "work"
+               for f in families_of(card, prs, None, None)}
     merged, ongoing, duty, other, reviews = [], [], [], [], []
     seen = set()   # a PR on two cards is one line
     for card_id in order:
         card, events = cards[card_id], [(e["by"], ev) for e in by_card.get(card_id, []) for ev in e["events"]]
         if row_of(card.kind) == "review":
             pr = card.source or next((u for u in card.links if "/pull/" in u), None)
-            if pr and any(by in OWN and ev["what"] == "stage" and ev["to"] == "posted" for by, ev in events):
+            if pr and pr.rstrip("/") not in own_prs and any(
+                    by in OWN and ev["what"] == "stage" and ev["to"] == "posted" for by, ev in events):
                 reviews.append(link(pr))
             continue
         ref = [{"text": " ("}, {"text": source_label(card.source), "url": card.source}, {"text": ")"}] if card.source else []
@@ -198,6 +208,8 @@ def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optio
         for family in families_of(card, prs, None, None):   # the PRs themselves, not their sync PRs or backports
             url = family["url"]
             s = prs.cached(url)
+            if is_derived(url, s):
+                continue   # a sync PR or a backport whose PR is on another card, or on none: not new work
             head = [{"text": f"• {s.title if s is not None and s.title else card.title}: "}, link(url), *ref]
             if merged_in_period(url, merged_now):
                 group, line = merged, head
@@ -213,9 +225,9 @@ def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optio
             continue
         if card.kind in ("escalation", "incident") and card.source:
             duty.append([{"text": "• "}, {"text": source_label(card.source), "url": card.source},
-                         {"text": f": {card.title} — {card.stage}"}])
+                         {"text": f": {card.title} — {STAGE_WORDS.get(card.stage, card.stage)}"}])
         else:
-            other.append([{"text": f"• {card.title}"}, *ref, {"text": f" — {card.stage}"}])
+            other.append([{"text": f"• {card.title}"}, *ref, {"text": f" — {STAGE_WORDS.get(card.stage, card.stage)}"}])
     lines = []
     for label, items in (("Merged:", merged), ("Ongoing:", ongoing), ("Escalations and incidents:", duty), ("Other:", other)):
         if items:
@@ -225,7 +237,7 @@ def compact(paths: Paths, store: Store, prs, since: date, until: date, tz: Optio
         parts = [{"text": "Reviews: "}]
         for i, r in enumerate(reviews):
             parts += ([{"text": ", "}] if i else []) + [r]
-        lines.append({"kind": "item", "parts": parts})
+        lines.append({"kind": "reviews", "parts": parts})
     days = (until - since).days + 1
     if not lines:
         lines = [{"kind": "note", "parts": [{"text": "No recorded work in this period."}]}]

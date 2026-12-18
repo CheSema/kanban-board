@@ -228,6 +228,13 @@ class PRStatusTest(unittest.TestCase):
         self.assertEqual((c.cached(PR1).merged_at, c.cached(issue).merged_at), ("2026-12-16T08:00:00Z", ""))
         self.assertTrue(all("title" in a[a.index("--json") + 1].split(",") for a in self.gh_calls))
         self.assertEqual(PRStatus(url=PR1, state="OPEN", review="", checks="", fetched=0.0).title, "")   # read before
+        # A merged PR is read again only after 6 hours; one that was read before the board took titles, at once.
+        calls = len(self.gh_calls)
+        c.refresh_stale([PR1], now=100.0)
+        self.assertEqual(len(self.gh_calls), calls)
+        c._entries[PR1] = PRStatus(url=PR1, state="MERGED", review="", checks="", fetched=100.0)
+        c.refresh_stale([PR1], now=101.0)
+        self.assertEqual((len(self.gh_calls), c.cached(PR1).title), (calls + 1, "Keep the parts of a detached partition"))
 
     def test_merge_queue_and_open_discussions_read(self):
         self.threads = threads_answer(author="me", queue_position=3, threads=[

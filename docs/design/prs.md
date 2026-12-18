@@ -232,6 +232,8 @@ merged, closed, reopened, approved, changes requested, entered the merge queue. 
 
 - 2026-12-18: "Looked" was added (user: "how I do give a hint that I looked"). Before, "look again" stayed until the user replied or resolved the thread on GitHub.
 
+- 2026-12-18: The board reads the title and the merge time of a PR for the report. A PR entry carries the version of the read (`READ_VERSION`); an entry of an older version is read again at once, so new fields reach the old entries.
+
 ## Limits
 
 - The board reads the first 100 review threads and the latest 50 reviews of a PR.
