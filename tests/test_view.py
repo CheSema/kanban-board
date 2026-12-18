@@ -491,6 +491,28 @@ class ViewTest(unittest.TestCase):
         self.assertEqual([m["action"] for m in board["my_move"]], ["Fix the CI of the sync PR private#50"])
         self.assertEqual(card("pr", **waiting)[0]["suggestion"], {"stage": "review", "reason": "nothing left for you"})
 
+    def test_a_posted_review_comes_back_when_the_author_answers_or_pushes(self):
+        from kanban.prstatus import PRStatus
+        pr = "https://github.com/example-org/app/pull/1"
+
+        def review_card(**status):
+            fields = dict(url=pr, state="OPEN", review="", checks="pass", fetched=0.0, my_review="COMMENTED",
+                          my_review_old=False, my_threads=2, my_answered=0)
+            self.prs._entries[pr] = PRStatus(**dict(fields, **status))
+            board = self.build([make_card(id="r", kind="review", stage="posted", source=pr)])
+            card = self.column(board, "review", "posted")["cards"][0]
+            row = next(([(p["text"], p["tone"]) for p in r["parts"]] for r in card["status"] if r["label"] == "Review"), None)
+            return row, card["suggestion"], [m["action"] for m in board["my_move"]]
+        self.assertEqual(review_card(), ([("posted; the author's turn", "wait")], None, []))
+        self.assertEqual(review_card(my_answered=1), (
+            [("look again: the author answered 1 of your threads", "todo")],
+            {"stage": "reviewing", "reason": "the author answered 1 of your threads"},
+            ["Look again at #1: the author answered 1 of your threads"]))
+        self.assertEqual(review_card(my_review_old=True)[0], [("look again: the author pushed after your review", "todo")])
+        self.assertEqual(review_card(my_review_old=True, my_threads=0)[0], [("posted; the author's turn", "wait")])
+        self.assertEqual(review_card(my_review="APPROVED", my_review_old=True), ([("you approved", "done")], None, []))
+        self.assertEqual(review_card(my_threads=None, my_answered=None, my_review="")[0], None)   # not read: no row
+
     def test_backports_row_per_merged_pr_with_one_state_per_release(self):
         card, b = self.backport_board(lambda pub, priv: {
             pub: [(201, "backport", "26.12", dict(checks="fail", failed=2, total=9)), (202, "cherrypick", "26.11", {}),

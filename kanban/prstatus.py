@@ -62,6 +62,12 @@ class PRStatus:
     human_answered: Optional[int] = None  # unresolved human threads that the author answered: the reviewer's turn
     human_reviewers: list = field(default_factory=list)   # the people who reviewed, whatever they said
     draft: bool = False
+    # The user as a reviewer of this PR (review cards): the user's latest review, whether the PR was
+    # pushed after it, the user's unresolved threads, and how many of them somebody answered.
+    my_review: str = ""
+    my_review_old: bool = False
+    my_threads: Optional[int] = None      # None: not read, or the user's login is not known
+    my_answered: Optional[int] = None
     labels: list = field(default_factory=list)   # PR labels, lower case
 
 
@@ -108,14 +114,15 @@ def _is_bot(author: dict) -> bool:
     return author.get("__typename") == "Bot" or login.lower() in config.get().bots or login.endswith("[bot]")
 
 
-def review_threads(answer: dict) -> dict:
+def review_threads(answer: dict, me: str = "") -> dict:
     """Review state of a PR from the GraphQL answer: bot and human threads that wait for the PR
     author, reviewers requesting changes, all open (unresolved) threads, and the merge queue.
 
     A thread waits for the author while it is unresolved and the author did not write its last
     comment. Who opened the thread decides bot or human. Every unresolved thread blocks the merge.
     Also the rounds of the review: the verdict of the review bots, the threads that the author answered
-    (the turn of the bot or of the reviewer), and the people who reviewed."""
+    (the turn of the bot or of the reviewer), and the people who reviewed. With `me` (the user's GitHub
+    login) also the user's own review of the PR: see PRStatus.my_review."""
     pr = answer["data"]["repository"]["pullRequest"]
     author = ((pr.get("author") or {}).get("login") or "").lower()
     bot = human = unresolved = bot_answered = human_answered = 0
@@ -148,8 +155,18 @@ def review_threads(answer: dict) -> dict:
     people = sorted({r["author"]["login"] for r in reviews
                      if not _is_bot(r["author"]) and r["author"]["login"].lower() != author
                      and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED")})
+    mine = {}
+    me = me.lower()
+    if me:
+        own = [t for t in pr["reviewThreads"]["nodes"] if not t.get("isResolved")
+               and (_first_author(t.get("opener")).get("login") or "").lower() == me]
+        review = next((r for r in reviews if r["author"]["login"].lower() == me), None)
+        mine = {"my_review": (review or {}).get("state") or "",
+                "my_review_old": bool(review and head and ((review.get("commit") or {}).get("oid") or head) != head),
+                "my_threads": len(own),
+                "my_answered": sum(1 for t in own if (_first_author(t.get("latest")).get("login") or "").lower() != me)}
     entry = pr.get("mergeQueueEntry") or {}
-    return {"bot_threads": bot, "human_threads": human, "changes_by": changes, "open_threads": unresolved,
+    return {**mine, "bot_threads": bot, "human_threads": human, "changes_by": changes, "open_threads": unresolved,
             "in_queue": bool(pr.get("isInMergeQueue")), "queue_position": entry.get("position"),
             "bot_review": bot_review, "bot_answered": bot_answered, "human_answered": human_answered,
             "human_reviewers": people, "draft": bool(pr.get("isDraft"))}
@@ -160,6 +177,7 @@ class PRStatusCache:
         self.paths = paths
         self.run_gh = run_gh
         self.ttl = ttl
+        self.me = lambda: ""   # the user's GitHub login, for the user's own reviews (the App sets it)
         self.errors = {}
         self._failed_at = {}
         self._refresh_lock = threading.Lock()
@@ -200,7 +218,7 @@ class PRStatusCache:
             owner, name, number = _PR_PARTS.match(url).groups()
             threads = review_threads(json.loads(self.run_gh(
                 ["api", "graphql", "-f", f"query={THREADS_QUERY}", "-F", f"owner={owner}",
-                 "-F", f"name={name}", "-F", f"number={number}"])))
+                 "-F", f"name={name}", "-F", f"number={number}"])), self.me())
         rollup = data.get("statusCheckRollup") or []
         total, pending, failed = _check_counts(rollup)
         return PRStatus(url=url, state=data.get("state", ""), review=data.get("reviewDecision") or "",

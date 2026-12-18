@@ -114,6 +114,36 @@ def _backports(card, families: list) -> tuple:
     return rows, items
 
 
+def _look_again(card, statuses: list):
+    """Why a review that the user posted is the user's move again, or None: the author answered threads of
+    the user, or pushed after a review that did not approve."""
+    if row_of(card.kind) != "review" or card.stage not in ("posted", "merge-queue"):
+        return None
+    s = next((x for x in statuses if x.kind == "pr" and x.state == "OPEN"), None)
+    if s is None or s.my_threads is None:
+        return None
+    if s.my_answered:
+        return f"the author answered {s.my_answered} of your threads"
+    if s.my_review and s.my_review != "APPROVED" and s.my_review_old and s.my_threads:
+        return "the author pushed after your review"
+    return None
+
+
+def _my_review(card, statuses: list):
+    """(text, tone) of the user's own review on a posted review card, or None when it is not known."""
+    if row_of(card.kind) != "review" or card.stage not in ("posted", "merge-queue"):
+        return None
+    s = next((x for x in statuses if x.kind == "pr" and x.state == "OPEN"), None)
+    if s is None or s.my_threads is None:
+        return None
+    why = _look_again(card, statuses)
+    if why:
+        return f"look again: {why}", "todo"
+    if s.my_review == "APPROVED":
+        return "you approved", "done"
+    return "posted; the author's turn", "wait"
+
+
 def _tracks(card, statuses: list, families: list) -> list:
     """One track for each PR family of the card (kanban/track.py)."""
     return card_tracks(card, families, {s.url: s for s in statuses})
@@ -135,6 +165,9 @@ def _status_rows(card, statuses: list, waiting, tracks: list = ()) -> list:
             tone = {"running": "wait", "green": "done"}.get(ci["state"], "done" if ci["verdict"] == "unrelated" else "wait")
             rows.append({"label": "CI", "parts": [{"pr": "", "text": ci["text"].removeprefix("CI "), "tone": tone,
                                                    "title": ""}]})
+        mine = _my_review(card, statuses)
+        if mine:
+            rows.append({"label": "Review", "parts": [{"pr": "", "text": mine[0], "tone": mine[1], "title": ""}]})
         queued = [s for s in statuses if s.kind == "pr" and s.state == "OPEN" and s.in_queue]
         if queued:
             rows.append({"label": "Merge", "parts": [{"pr": "", "text": pr_state_label(s), "tone": "done", "title": ""}
@@ -211,7 +244,13 @@ def _backport_move(items: list):
 
 def my_move(card, statuses: list, families: list = ()):
     """The user's next action on the card, or None when the next action is not the user's."""
-    if card.waiting_for or card.stage in SIDE_STAGES or card.stage in _NOT_MY_MOVE:
+    if card.waiting_for or card.stage in SIDE_STAGES:
+        return None
+    again = _look_again(card, statuses)   # a posted review whose author answered: the user's move again
+    if again:
+        pr = card.source or next((u for u in card.links if is_pr_url(u)), "")
+        return Move(f"Look again at {_refs([pr] if pr else [])}: {again}", OTHERS_WAIT)
+    if card.stage in _NOT_MY_MOVE:
         return None
     if row_of(card.kind) == "review":
         pr = card.source or next((u for u in card.links if is_pr_url(u)), "")
@@ -383,6 +422,9 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         sug = ("watch", "all backports merged or declined")
     tracks = _tracks(card, statuses, families)
     sug = _with_tracks(card, sug, tracks)
+    again = _look_again(card, statuses)
+    if sug is None and again and card.stage == "posted":
+        sug = ("reviewing", again)
     return {
         "id": card.id, "title": card.title, "kind": card.kind, "priority": card.priority, "stage": card.stage,
         "mtime_ns": str(mtime), "deadline": card.deadline,  # string: above 2**53, JS would round it
@@ -452,7 +494,7 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
             continue
         key = (row_of(card.kind), card.stage)
         totals[key] = totals.get(key, 0) + 1
-        move = my_move(card, [s for s in (prs.cached(u) for u in card.links if is_pr_url(u)) if s is not None],
+        move = my_move(card, [s for s in (prs.cached(u) for u in card_prs(card)) if s is not None],
                        _families(card, prs, backports, syncs))
         security = _is_security(card, prs, security_urls)
         flags[card.id] = security

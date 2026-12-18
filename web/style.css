@@ -217,6 +217,8 @@ button.small { font-size: 11px; padding: 0 6px; margin-top: 4px; }
 .st-part.todo { color: var(--red); }
 .st-part.wait { color: var(--amber); }
 .st-part.done { color: var(--green); }
+.st-part.off { color: var(--muted); }
+.st-label a { color: inherit; text-decoration: underline dotted; }
 .st-part + .st-part::before { content: " · "; color: var(--muted); }
 .st-part b { font-weight: 600; color: var(--muted); }
 .status a, .summary a { color: inherit; text-decoration: underline dotted; }

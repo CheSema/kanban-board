@@ -188,6 +188,23 @@ class PRStatusTest(unittest.TestCase):
         self.assertEqual((old.bot_review, old.bot_answered, old.human_answered, old.human_reviewers, old.draft),
                          ("", None, None, [], False))
 
+    def test_the_users_own_review_and_the_answers_to_it(self):
+        self.threads = threads_answer(author="alice", head="H2", threads=[
+            (False, "me", "User", "alice"),          # the user's thread, the author answered: the user's turn
+            (False, "Me", "User", "me"),             # the user wrote last: the author's turn
+            (True, "me", "User", "alice"),           # resolved
+            (False, "bob", "User", "alice")],        # somebody else's thread
+            latest=[("me", "COMMENTED", "H1"), ("bob", "APPROVED")])
+        c = self.cache()
+        c.me = lambda: "Me"                          # the user's GitHub login
+        c.refresh_stale([PR1], now=1.0, threads_for={PR1})
+        s = c.cached(PR1)
+        self.assertEqual((s.my_review, s.my_review_old, s.my_threads, s.my_answered), ("COMMENTED", True, 2, 1))
+        c.me = lambda: ""                            # no login known: nothing to say about the user's review
+        c.refresh_stale([PR1], now=2.0, threads_for={PR1}, force=True)
+        s = c.cached(PR1)
+        self.assertEqual((s.my_review, s.my_review_old, s.my_threads, s.my_answered), ("", False, None, None))
+
     def test_merge_queue_and_open_discussions_read(self):
         self.threads = threads_answer(author="me", queue_position=3, threads=[
             (False, "bob", "User", "me"),            # answered by the author: not left for the user, still open

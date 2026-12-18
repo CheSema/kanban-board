@@ -387,9 +387,11 @@ function statusBlock(card, withNext = true, skip = []) {
   const row = (label, cls, value) => rows.push(h("div", { class: "st-label" }, label), h("div", { class: `st-val ${cls}` }, value));
   if (withNext && card.next_step) row("Next", "st-next", h("span", { title: card.next_step }, compactRefs(card.next_step, card)));
   for (const r of (card.status || []).filter(r => !skip.includes(r.label))) {
-    row(r.label, "", r.parts.map(p => h("span", { class: `st-part ${p.tone || "lead"}`, title: p.title || null },
-      p.pr ? (p.url ? refLink(p.url, h("b", {}, `${p.pr} `)) : h("b", {}, `${p.pr} `)) : null,
-      compactRefs(p.text, card))));
+    // A row with a url is the track of one PR: its label is the PR, its parts are the steps.
+    const label = r.url ? refLink(r.url, r.label) : r.label;
+    row(label, r.url ? "st-track" : "", r.parts.map(p => h("span", { class: `st-part ${p.tone || "lead"}`, title: p.title || null },
+      p.pr ? h("b", {}, `${p.pr} `) : null,
+      p.url ? refLink(p.url, p.text) : compactRefs(p.text, card))));   // a step with its own PR (sync, a backport) links to it
   }
   return rows.length ? h("div", { class: "status" }, rows) : null;
 }

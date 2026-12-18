@@ -42,6 +42,7 @@ class App:
         self.index = SessionIndex(paths)
         self.registry = LiveRegistry(paths)
         self.prs = PRStatusCache(paths, run_gh) if run_gh else PRStatusCache(paths)
+        self.prs.me = self._my_login
         self.backports = BackportCache(paths, run_gh) if run_gh else BackportCache(paths)
         self.syncs = SyncCache(paths, run_gh) if run_gh else SyncCache(paths)
         self.launcher = launcher or Launcher()
@@ -49,6 +50,15 @@ class App:
         self.gh = run_gh or gh_json   # runs `gh <args>` and returns its output
         self._lock = threading.Lock()
         self.pr_wake = threading.Event()   # set by "read PRs now": the server's PR poller wakes at once
+
+    def _my_login(self) -> str:
+        """The user's GitHub login, from the review interests file ("" when there is none): the board
+        needs it to follow the user's own reviews."""
+        from kanban.review_search import Interests
+        try:
+            return Interests.load(self.paths.review_interests).login
+        except (OSError, ValueError):
+            return ""
 
     def pr_left(self, card_id: str):
         """What is left for the user on the card's open PRs, from the cached poll (None: no open PR, a review
