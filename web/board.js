@@ -352,17 +352,21 @@ function reportPeriod(which) {
 
 const escapeHtml = text => text.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+// Slack reads "#" with 3 or 6 hex digits as a colour and puts a colour square next to it, so a
+// reference such as #123456 gets one. A zero-width space after the "#" stops that; the text looks the same.
+const slackSafe = text => text.replace(/#(?=(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z]))/g, "#\u200B");
+
 // The report as rich text for a paste into Slack: the short references stay links.
 function reportHtml(lines) {
-  return lines.map(line => line.parts.map(p => p.url ? `<a href="${escapeHtml(p.url)}">${escapeHtml(p.text)}</a>`
-    : escapeHtml(p.text)).join("")).join("<br>");
+  return lines.map(line => line.parts.map(p => p.url ? `<a href="${escapeHtml(p.url)}">${escapeHtml(slackSafe(p.text))}</a>`
+    : escapeHtml(slackSafe(p.text))).join("")).join("<br>");
 }
 
 async function copyReport(lines) {
   try {
     await navigator.clipboard.write([new ClipboardItem({
       "text/html": new Blob([reportHtml(lines)], { type: "text/html" }),
-      "text/plain": new Blob([lines.map(line => line.parts.map(p => p.text).join("")).join("\n") + "\n"], { type: "text/plain" }),
+      "text/plain": new Blob([lines.map(line => line.parts.map(p => slackSafe(p.text)).join("")).join("\n") + "\n"], { type: "text/plain" }),
     })]);
     toast("Report copied: paste it into the Slack thread, the links stay");
   } catch (e) { toast(`Copy failed: ${e}`); }

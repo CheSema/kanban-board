@@ -324,6 +324,8 @@ The weekly update is the form that people post in the team thread. It is short: 
 `board report [--since D] [--until D]` prints it as Markdown. `GET /api/report` gives it as lines of text and links (`compact`).
 The "Week report" button shows it with the buttons "This week", "Last week" and "2 weeks".
 "Copy for Slack" puts it on the clipboard as rich text and as plain text, so the short references stay links after a paste.
+Slack reads `#` with 3 or 6 hex digits as a colour and shows a colour square next to it, so a reference such as `#123456` got one. The copy puts a zero-width space after such a `#`: the reference looks the same and stays short.
+The links live only in the rich text. Slack keeps them when its composer takes rich text: the preference "Format messages with markup" must be off, and the paste must be a normal paste.
 
 | Section | What it lists |
 |---|---|
