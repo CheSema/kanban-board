@@ -16,7 +16,7 @@ KINDS = ("fix", "feature", "crash", "review", "incident", "escalation", "securit
 # attention; P2 default; P3 better to do; P4 maybe some time (user, 2026-12-14).
 PRIORITIES = ("P0", "P1", "P2", "P3", "P4")
 DEFAULT_PRIORITY = "P2"
-UPDATERS = ("session", "refresher", "web")
+UPDATERS = ("session", "refresher", "web", "board")   # board: a move the board made by itself, from facts of GitHub
 ORIGINS = ("suggested",)
 # How well a review fits the user, judged by the refresher from the PR and the user's areas:
 # must = the user has to review it, best = core of the user's expert areas, ok = in the areas but

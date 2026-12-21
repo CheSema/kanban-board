@@ -216,7 +216,7 @@ Below the header are the error bar, the "My move" list, the two rows, and the li
 - A column sorts its cards by priority, then by kind (see the weights below), then by the last update. The `new` column of the review row sorts by fit first.
 - `done` and `taken` show the cards of the last 14 days. Older cards stay as files.
 - A column header has a refresh button for the summaries of its cards, a switch "summary" that hides the summaries of the column, a switch "status" that hides the PR status rows of its cards (the track of each PR, CI, Review, Merge), and the count. The "status" switch is off in the two `done` columns until the user changes it: a finished card needs no CI line. The browser keeps both choices. With a filter the count reads "matching / all".
-- A drag moves a card to another column of its row.
+- A drag moves a card to another column of its row. The quick moves on the card do the same with one click.
 
 A card on the board shows, from the top:
 
@@ -228,7 +228,12 @@ A card on the board shows, from the top:
 6. The summary: 4 lines, with "more".
 7. The related links: links that are not PRs.
 8. The state of the summary run, when it is not `ok`.
-9. The suggested stage as a button. A click moves the card.
+9. "moved from <stage> by the board: <reason>" with "undo", for 24 hours after the board moved the card by itself (see "Stage suggestions" in `prs.md`).
+10. A suggested stage as a button, when the board does not make the move by itself: the move is the user's decision, or the user moved the card back.
+
+The top line of a card also has the quick moves, at its right. They show when the pointer is on the card.
+"→ <next stage>" moves the card one stage further in its row. A blocked or deferred card has "↩ <stage>" in its place, which takes it back.
+The "⋯" list moves the card to any stage of its row.
 
 The page draws references in a short form and makes them links.
 A GitHub URL or a long reference such as `app-private#N` becomes the short form from the configuration, for example `private#N`.

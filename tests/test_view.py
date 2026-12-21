@@ -233,7 +233,7 @@ class ViewTest(unittest.TestCase):
         card = make_card(stage="review", links=[PR1], body="\n- [ ] Merge the sync PR\nmore\n")
         c = self.column(self.build([card]), "work", "review")["cards"][0]
         self.assertEqual(c["next_step"], "Merge the sync PR")
-        self.assertEqual(c["suggestion"], {"stage": "backports", "reason": "all PRs merged"})
+        self.assertEqual(c["suggestion"], {"stage": "backports", "reason": "all PRs merged", "auto": True})
         self.assertTrue(c["approved"])
         self.assertEqual(c["links"][0]["pr"]["state"], "MERGED")
 
@@ -504,17 +504,17 @@ class ViewTest(unittest.TestCase):
             return self.column(board, "work", stage)["cards"][0], board
         # Approved and green: the merge is the user's move, so the card belongs in pr.
         self.assertIsNone(card("pr")[0]["suggestion"])
-        self.assertEqual(card("review")[0]["suggestion"], {"stage": "pr", "reason": "#100: Merge ready: add it to the merge queue"})
+        self.assertEqual(card("review")[0]["suggestion"], {"stage": "pr", "reason": "#100: Merge ready: add it to the merge queue", "auto": True})
         # A sync PR that the board found, with a red CI: nobody else fixes it.
         syncs = SyncCache(self.paths, run_gh=lambda a: "[]")
         syncs._entries = {pub: {"fetched": 0.0, "pr": {"url": priv, "number": 50, "state": "OPEN", "checks": "fail",
                                                        "total": 9, "pending": 0, "failed": 2}}}
         waiting = dict(review="", bot_review="approved")                  # nothing left on the PR itself
-        self.assertEqual(card("review", syncs, **waiting)[0]["suggestion"], {"stage": "pr", "reason": "#100: Sync 2 failed"})
+        self.assertEqual(card("review", syncs, **waiting)[0]["suggestion"], {"stage": "pr", "reason": "#100: Sync 2 failed", "auto": True})
         in_pr, board = card("pr", syncs, **waiting)
         self.assertIsNone(in_pr["suggestion"])
         self.assertEqual([m["action"] for m in board["my_move"]], ["Fix the CI of the sync PR private#50"])
-        self.assertEqual(card("pr", **waiting)[0]["suggestion"], {"stage": "review", "reason": "nothing left for you"})
+        self.assertEqual(card("pr", **waiting)[0]["suggestion"], {"stage": "review", "reason": "nothing left for you", "auto": True})
 
     def test_a_posted_review_comes_back_when_the_author_answers_or_pushes(self):
         from kanban.prstatus import PRStatus
@@ -531,7 +531,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(review_card(), ([("posted; the author's turn", "wait")], None, []))
         self.assertEqual(review_card(my_answered=1), (
             [("look again: the author answered 1 of your threads", "todo")],
-            {"stage": "reviewing", "reason": "the author answered 1 of your threads"},
+            {"stage": "reviewing", "reason": "the author answered 1 of your threads", "auto": False},
             ["Look again at #1: the author answered 1 of your threads"]))
         # The card waited for that answer: the wait is over, so it does not hide the move.
         waiting = dict(waiting_for="the author's answer", waiting_since="2026-12-13")
@@ -594,7 +594,7 @@ class ViewTest(unittest.TestCase):
         done = lambda pub, priv: {pub: [(205, "backport", "26.3", dict(state="MERGED")),
                                         (203, "cherrypick", "26.9", dict(state="CLOSED"))]}
         card, _ = self.backport_board(done)
-        self.assertEqual(card["suggestion"], {"stage": "watch", "reason": "all backports merged or declined"})
+        self.assertEqual(card["suggestion"], {"stage": "watch", "reason": "all backports merged or declined", "auto": True})
         track = [(p["pr"], p["text"]) for p in card["status"][0]["parts"]]
         self.assertEqual(track, [("", "merged"), ("Backports", "26.3 merged"), ("", "26.9 declined"), ("Sync", "merged")])
         card, _ = self.backport_board(done, stage="watch")
@@ -616,7 +616,7 @@ class ViewTest(unittest.TestCase):
                                          in_queue=True, queue_position=2, bot_threads=0, human_threads=0, open_threads=0)
         b = self.build([make_card(kind="review", stage="posted", source=pr)])
         card = self.column(b, "review", "posted")["cards"][0]
-        self.assertEqual(card["suggestion"], {"stage": "merge-queue", "reason": "in the merge queue"})
+        self.assertEqual(card["suggestion"], {"stage": "merge-queue", "reason": "in the merge queue", "auto": True})
         self.assertEqual([(r["label"], r["parts"][0]["text"], r["parts"][0]["tone"]) for r in card["status"]],
                          [("CI", "green, approved — ready to merge", "done"), ("Merge", "in merge queue (#2)", "done")])
         queued = self.build([make_card(kind="review", stage="merge-queue", source=pr)])

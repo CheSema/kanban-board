@@ -183,8 +183,15 @@ The card page shows it in the "State" column, and the board card in the tooltip 
 ### Stage suggestions
 
 The board suggests a stage when the facts show it (`suggest` in `kanban/prstatus.py`, `stage_with_tracks` in `kanban/moves.py`).
-The card shows the suggestion as a button. The card moves only when the user accepts.
 A suggestion needs the state of every PR of the card.
+
+The board applies a suggestion by itself, right after it reads the PR states (`App.apply_suggestions`, called by the PR poller). The move costs no AI run. One suggestion is the user's decision and stays a button: `posted` to `reviewing` for "look again".
+
+- The card file gets `updated_by = "board"`, and the journal records the move with `by: board`. It is not the user's own work in the week report.
+- The board makes a move once for each fact (`cache/auto-moves.json` holds the last move of each card). When the card is back in the stage it came from and the same suggestion holds, somebody moved it back: the board leaves it there, and the suggestion shows as a button. The fact is new again when the suggestion was gone in between.
+- A card that changed since the board was read is left for the next pass.
+- For 24 hours the card says "moved from <stage> by the board: <reason>", with "undo".
+- A refresh run may still move its card: it knows what facts cannot show, for example an issue that was closed as fixed.
 
 | Card | Facts | Suggested stage |
 |---|---|---|
@@ -233,6 +240,7 @@ merged, closed, reopened, approved, changes requested, entered the merge queue. 
 - 2026-12-18: "Looked" was added (user: "how I do give a hint that I looked"). Before, "look again" stayed until the user replied or resolved the thread on GitHub.
 
 - 2026-12-18: The board reads the title and the merge time of a PR for the report. A PR entry carries the version of the read (`READ_VERSION`); an entry of an older version is read again at once, so new fields reach the old entries.
+- 2026-12-21: The board applies its fact-based suggestions by itself. The user: "allow ai refresh to apply the move, like to done or merge queue or other obvious". The suggestions were never from the AI: the board derives them from GitHub, so it can apply them at every read and without a run.
 
 ## Limits
 
@@ -243,3 +251,4 @@ merged, closed, reopened, approved, changes requested, entered the merge queue. 
 - A review card has no family and no tracks.
 - A summary run cannot see the history of the main branch, so it cannot always judge a CI failure.
 - The stage `reviewing` is suggested for "Look again" only from `posted`, not from the `merge-queue` stage of the review row.
+- When CI changes between failed and green, a work card moves between `pr` and `review` each time.

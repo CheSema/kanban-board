@@ -113,6 +113,40 @@ function relatedLinks(card) {
   return links.length ? h("div", { class: "links related" }, h("span", { class: "rel-label" }, "Related"), links) : null;
 }
 
+// The quick moves of a board card, at the right of its top line (they show when the pointer is on the card):
+// "→ <next stage>" takes the card one stage further, and the list takes it to any stage.
+const NOT_NEXT = new Set(["blocked", "deferred", "taken"]);   // side stages, and the stage of a review someone else did
+function nextStage(card) {
+  const stages = stagesOf(card.kind).filter(s => !NOT_NEXT.has(s));
+  const at = stages.indexOf(card.stage);
+  return at >= 0 && at < stages.length - 1 ? stages[at + 1] : null;
+}
+function quickMove(card) {
+  const side = card.stage === "blocked" || card.stage === "deferred";
+  const next = nextStage(card);
+  const list = h("select", { class: "quick-list", "data-help": "Move the card to any stage.",
+    onclick: e => e.stopPropagation(),
+    onchange: e => { const to = e.target.value; e.target.value = ""; if (to) moveCard(card, to); } },
+    h("option", { value: "" }, "⋯"),
+    stagesOf(card.kind).filter(s => s !== card.stage).map(s => h("option", { value: s }, s)));
+  return h("span", { class: "quick" },
+    side && card.resume_stage ? h("button", { type: "button", class: "small", "data-help": `Take the card back to ${card.resume_stage}.`,
+      onclick: e => { e.stopPropagation(); cardAct(card, "resume", {}); } }, `↩ ${card.resume_stage}`) : null,
+    !side && next ? h("button", { type: "button", class: "small", "data-help": `Move the card one stage further, to ${next}.`,
+      onclick: e => { e.stopPropagation(); moveCard(card, next); } }, `→ ${next}`) : null,
+    list);
+}
+
+// The board moved the card here by itself (a fact of GitHub): the card says why and offers the way back.
+// After "undo" the board leaves the card where the user put it, until the facts change.
+function autoMovedLine(card) {
+  const m = card.auto_moved;
+  if (!m) return null;
+  return h("div", { class: "auto-moved", "data-help": "The board moved this card by itself, from what GitHub says. “undo” takes it back, and the board then leaves it there until the facts change." },
+    `moved from ${m.from} by the board: ${m.reason} `,
+    h("button", { type: "button", class: "small quiet", onclick: e => { e.stopPropagation(); moveCard(card, m.from); } }, "undo"));
+}
+
 function cardEl(card, showSummary = true, showStatus = true) {
   const el = h("div", { class: "card", draggable: "true", "data-id": card.id, onclick: e => openDetail(card.id, e),
                         onauxclick: middleClickOpens(card.id) },
@@ -121,7 +155,8 @@ function cardEl(card, showSummary = true, showStatus = true) {
       kindBadge(card),
       card.deadline ? h("span", { class: "badge" + (card.deadline_red ? " red" : ""), title: "deadline" }, `due ${card.deadline}`) : null,
       card.fit ? h("span", { class: `badge fit-${card.fit}`, title: card.fit_why || "" }, FIT_TEXT[card.fit]) : null,
-      suggestedBadge(card)),
+      suggestedBadge(card),
+      quickMove(card)),
     cardLinks(card),
     card.sessions.length ? h("ul", { class: "sessions" }, card.sessions.map(s => sessionItem(s, card))) : null,
     card.old_sessions.length ? h("details", { class: "old", open: openOldSessions.has(card.id), onclick: e => e.stopPropagation(),
@@ -141,7 +176,10 @@ function cardEl(card, showSummary = true, showStatus = true) {
     showSummary ? summaryBlock(card, false) : null,
     relatedLinks(card),
     refreshLine(card),
+    autoMovedLine(card),
     card.suggestion ? h("button", { class: "suggest", type: "button",
+      "data-help": card.suggestion.auto ? "The board made this move before and the card came back, so it only offers the move now."
+                                        : "This move is your decision: the board does not make it by itself.",
       onclick: e => { e.stopPropagation(); moveCard(card, card.suggestion.stage); } },
       `→ ${card.suggestion.stage} (${card.suggestion.reason})`) : null);
   el.addEventListener("dragstart", e => {

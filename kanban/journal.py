@@ -1,7 +1,7 @@
 """A journal of card changes, for the weekly report: what moved, what was written, when and by whom.
 
 One JSON object per line in <board>/journal.jsonl, oldest first:
-{"time": ISO UTC, "card": id, "title", "kind", "by": session | web | refresher | github, "events": [...]}
+{"time": ISO UTC, "card": id, "title", "kind", "by": session | web | refresher | github | board, "events": [...]}
 Events: created, stage (from, to), summary (text), link (added, removed), source, waiting, priority,
 kind, next (the next step), archived (outcome), pr (a PR of the card changed on GitHub).
 The store writes it on every card write. The file is never trimmed and never leaves this machine.

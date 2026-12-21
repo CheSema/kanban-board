@@ -17,6 +17,7 @@ from kanban.prstatus import (PRStatus, PRStatusCache, card_prs, failing_key, has
 from kanban.store import LoadResult
 
 RECENT = timedelta(days=14)
+AUTO_MOVE_SHOWN = timedelta(hours=24)   # how long a card says that the board moved it
 SUMMARY_STALE = timedelta(hours=24)
 DEADLINE_RED_DAYS = 3
 UNLINKED_MAX = 30
@@ -195,7 +196,7 @@ def _ci_line(card, statuses: list):
 
 def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date, now: datetime,
                refresh_cards: dict, security: bool = False, backports=None, syncs=None, states=None,
-               closable=frozenset()):
+               closable=frozenset(), auto_moves=None):
     statuses = [s for s in (prs.cached(u) for u in card_prs(card)) if s is not None]
     families = families_of(card, prs, backports, syncs)
     members = {u for f in families for u in f["members"]}   # the card's own links that a family shows
@@ -235,8 +236,11 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
     tracks = _tracks(card, statuses, families)
     sug = stage_with_tracks(card, sug, tracks)
     again = look_again(card, statuses)
+    auto = sug is not None   # a fact of GitHub: the board applies it by itself (App.apply_suggestions)
     if sug is None and again and card.stage == "posted":
-        sug = ("reviewing", again)
+        sug = ("reviewing", again)   # the user's decision: read the answer, or press "Looked"
+    moved = (auto_moves or {}).get(card.id)
+    recent = moved and card.stage == moved["to"] and now - _parse_iso(moved["time"]) <= AUTO_MOVE_SHOWN
     return {
         "id": card.id, "title": card.title, "kind": card.kind, "priority": card.priority, "stage": card.stage,
         "mtime_ns": str(mtime), "deadline": card.deadline,  # string: above 2**53, JS would round it
@@ -248,7 +252,9 @@ def _card_view(card, mtime, sessions, live_ids, prs: PRStatusCache, today: date,
         "families": [_family_view(f, prs) for f in families],
         "approved": card.stage in ("pr", "review", "merge-queue") and any(s.review == "APPROVED" for s in statuses),
         "in_queue": any(s.state == "OPEN" and s.in_queue for s in statuses),
-        "suggestion": None if sug is None else {"stage": sug[0], "reason": sug[1]},
+        "suggestion": None if sug is None else {"stage": sug[0], "reason": sug[1], "auto": auto},
+        # The board moved the card here by itself a short time ago: the card says so and offers the way back.
+        "auto_moved": {"from": moved["from"], "reason": moved["reason"]} if recent else None,
         "sessions": current, "old_sessions": old, "updated": card.updated,
         # A new session of the card starts with a first prompt (a review of a pull request).
         "first_prompt": has_first_prompt(card),
@@ -288,7 +294,7 @@ def _version(loaded, sessions, live_ids, prs, states=None) -> str:
 def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRStatusCache, filters: Filters,
           now: datetime, bad_lines: int = 0, refresh: dict = None, archived_sessions: frozenset = frozenset(),
           intake: dict = None, backports=None, syncs=None, states: dict = None,
-          closable: frozenset = frozenset()) -> dict:
+          closable: frozenset = frozenset(), auto_moves: dict = None) -> dict:
     """`states`: session id -> what Claude Code says the session does (background.py).
     `closable`: the sessions that are in the background and can be stopped."""
     states = states or {}
@@ -340,7 +346,7 @@ def build(loaded: LoadResult, sessions: dict, registry: LiveRegistry, prs: PRSta
             out_cols.append({"stage": stage, "collapsed": stage == "deferred",
                              "count": f"{len(items)} / {total}" if filters.active else str(total),
                              "cards": [_card_view(c, m, sessions, live_ids, prs, today, now, refresh_cards,
-                                                  flags.get(c.id, False), backports, syncs, states, closable)
+                                                  flags.get(c.id, False), backports, syncs, states, closable, auto_moves)
                                        for c, m in items]})
         out_rows.append({"row": row, "columns": out_cols})
 

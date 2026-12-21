@@ -192,9 +192,11 @@ def pr_poll_step(app, last_poll: float, now: float) -> float:
     if request.exists():
         request.unlink(missing_ok=True)
         app.refresh_prs(force=True)
+        app.apply_suggestions()   # the moves that the new states make obvious
         return now
     if now - last_poll >= PR_REFRESH_SECONDS:
         app.refresh_prs()
+        app.apply_suggestions()
         return now
     return last_poll
 

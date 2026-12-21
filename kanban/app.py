@@ -23,7 +23,7 @@ from kanban.moves import look_key
 from kanban.prstatus import PRStatusCache, card_prs, failing_key, gh_json, is_issue_url, is_pr_url, pr_left
 from kanban.refresher import read_status
 from kanban.sessions import SessionIndex
-from kanban.store import Store
+from kanban.store import ConflictError, Store
 
 _RUN_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/(\d+)(?:/job/\d+)?$")
 _OWN_CARD_PAGE = re.compile(r"^http://(?:127\.0\.0\.1|localhost)(?::\d+)?/card/([A-Za-z0-9._-]+)(?:[/?#].*)?$")   # a card's page on the board
@@ -302,7 +302,8 @@ class App:
                                 archived_sessions=self.store.archived_session_ids(), intake=self._intake_status(),
                                 backports=self.backports, syncs=self.syncs,
                                 states={sid: x.state for sid, x in listing.items()},
-                                closable=frozenset(sid for sid, x in listing.items() if x.closable))
+                                closable=frozenset(sid for sid, x in listing.items() if x.closable),
+                                auto_moves=self._auto_moves())
             # The background sessions of the board's cards, for "Close sessions".
             mine = [listing[sid] for sid in self._linked_sessions(loaded) if sid in listing and listing[sid].closable]
             result["background"] = {"total": len(mine), "working": sum(1 for x in mine if x.state == "working")}
@@ -312,6 +313,51 @@ class App:
             if listing_error:
                 result["errors"].append({"card": "", "message": f"session states: {listing_error}"})
             return result
+
+    def _auto_moves_file(self):
+        return self.paths.cache_dir / "auto-moves.json"
+
+    def _auto_moves(self) -> dict:
+        """Card id -> the last move the board made by itself: {"key": "<from>><to>", "from", "to", "reason", "time"}."""
+        try:
+            data = json.loads(self._auto_moves_file().read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def apply_suggestions(self) -> list:
+        """Apply the stage suggestions that are facts of GitHub (a PR merged, entered or left the merge
+        queue, nothing is left for the user, ...): the list of (card, from, to, reason) that moved.
+        Called after the PR states are read. A suggestion that is the user's decision stays a button.
+
+        The board makes a move once for each fact. When the card is back in the stage it came from and
+        the same suggestion holds, somebody moved it back: the board leaves it there, and the suggestion
+        stays a button. The fact is new again when the suggestion was gone in between."""
+        board = self.board()
+        records = self._auto_moves()
+        before = json.dumps(records, sort_keys=True)
+        cards = [c for row in board["rows"] for col in row["columns"] for c in col["cards"]]
+        moved = []
+        for card in cards:
+            sug, last = card["suggestion"], records.get(card["id"])
+            if not sug or not sug.get("auto"):
+                if last and card["stage"] != last["to"]:
+                    del records[card["id"]]   # the fact is gone and the card is elsewhere: the next one is new
+                continue
+            key = f"{card['stage']}>{sug['stage']}"
+            if last and last["key"] == key:
+                continue                      # the board made this move, and the card was moved back
+            try:
+                actions.mutate(self.store, card["id"], lambda c, to=sug["stage"]: actions.move(c, to), self.clock(),
+                               int(card["mtime_ns"]), by="board")
+            except (ConflictError, ValueError, KeyError):
+                continue                      # the card changed since the board was read: the next pass decides
+            records[card["id"]] = {"key": key, "from": card["stage"], "to": sug["stage"], "reason": sug["reason"],
+                                   "time": actions.iso_now(self.clock())}
+            moved.append((card["id"], card["stage"], sug["stage"], sug["reason"]))
+        if json.dumps(records, sort_keys=True) != before:
+            atomic_write(self._auto_moves_file(), json.dumps(records))
+        return moved
 
     @staticmethod
     def _linked_sessions(loaded) -> set:
