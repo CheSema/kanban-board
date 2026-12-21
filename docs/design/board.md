@@ -325,7 +325,8 @@ The weekly update is the form that people post in the team thread. It is short: 
 The "Week report" button shows it with the buttons "This week", "Last week" and "2 weeks".
 "Copy for Slack" puts it on the clipboard as rich text and as plain text, so the short references stay links after a paste.
 Slack reads `#` with 3 or 6 hex digits as a colour and shows a colour square next to it, so a reference such as `#123456` got one. The copy puts a zero-width space after such a `#`: the reference looks the same and stays short.
-The links live only in the rich text. Slack keeps them when its composer takes rich text: the preference "Format messages with markup" must be off, and the paste must be a normal paste.
+The links live only in the rich text. Slack drops the rich text, and every link with it, when the plain text of the paste has a backtick: it then reads the paste as markdown. Tested on 2026-12-21 with pastes into Slack: the same lines kept their links without backticks, and lost them with backticks in the plain text only. So the copy writes a word in backticks as rich-text code and leaves no backtick in either form.
+Not tested: other markdown marks in a title, such as `*` or `~`.
 
 | Section | What it lists |
 |---|---|

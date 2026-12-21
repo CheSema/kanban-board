@@ -356,17 +356,31 @@ const escapeHtml = text => text.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&
 // reference such as #123456 gets one. A zero-width space after the "#" stops that; the text looks the same.
 const slackSafe = text => text.replace(/#(?=(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z]))/g, "#\u200B");
 
+// A backtick in the plain text of a paste makes Slack read the paste as markdown: it takes the plain
+// text and drops the rich text, and with it every link (seen 2026-12-21: one code word was enough).
+// So a word in backticks becomes rich-text code, and no backtick stays in either form of the copy.
+const CODE_RE = /`([^`]+)`/g;
+const slackPlain = text => slackSafe(text.replace(CODE_RE, "$1").replace(/`/g, ""));
+function slackRich(text) {
+  let out = "", at = 0;
+  for (const m of text.matchAll(CODE_RE)) {
+    out += escapeHtml(slackSafe(text.slice(at, m.index).replace(/`/g, ""))) + `<code>${escapeHtml(m[1])}</code>`;
+    at = m.index + m[0].length;
+  }
+  return out + escapeHtml(slackSafe(text.slice(at).replace(/`/g, "")));
+}
+
 // The report as rich text for a paste into Slack: the short references stay links.
 function reportHtml(lines) {
-  return lines.map(line => line.parts.map(p => p.url ? `<a href="${escapeHtml(p.url)}">${escapeHtml(slackSafe(p.text))}</a>`
-    : escapeHtml(slackSafe(p.text))).join("")).join("<br>");
+  return lines.map(line => line.parts.map(p => p.url ? `<a href="${escapeHtml(p.url)}">${slackRich(p.text)}</a>`
+    : slackRich(p.text)).join("")).join("<br>");
 }
 
 async function copyReport(lines) {
   try {
     await navigator.clipboard.write([new ClipboardItem({
       "text/html": new Blob([reportHtml(lines)], { type: "text/html" }),
-      "text/plain": new Blob([lines.map(line => line.parts.map(p => slackSafe(p.text)).join("")).join("\n") + "\n"], { type: "text/plain" }),
+      "text/plain": new Blob([lines.map(line => line.parts.map(p => slackPlain(p.text)).join("")).join("\n") + "\n"], { type: "text/plain" }),
     })]);
     toast("Report copied: paste it into the Slack thread, the links stay");
   } catch (e) { toast(`Copy failed: ${e}`); }
