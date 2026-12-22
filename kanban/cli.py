@@ -124,6 +124,8 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("close", help="stop a background session (its conversation stays); prints how many stopped")
     s.add_argument("session", nargs="?")
     s.add_argument("--all", action="store_true", help="every background session that a card links")
+    s.add_argument("--no-tab", action="store_true",
+                   help="the detached ones: every such session that no iTerm2 tab shows and that does nothing now")
     return ap
 
 
@@ -238,9 +240,13 @@ def _run(args, app) -> int:
     elif cmd == "open":
         print(app.act("open", {"session_id": args.session})["result"])
     elif cmd == "close":
-        if bool(args.session) == args.all:
-            raise ValueError("close: give one session id, or --all")
-        print(app.act("close", {"all": True} if args.all else {"session_id": args.session})["count"])
+        if sum((bool(args.session), args.all, args.no_tab)) != 1:
+            raise ValueError("close: give one session id, or --all, or --no-tab")
+        if args.no_tab:
+            r = app.act("close", {"all": True, "keep_tabs": True})
+            print(f"{r['count']} closed; kept: {r['kept']} with an open tab, {r['working']} that work now")
+        else:
+            print(app.act("close", {"all": True} if args.all else {"session_id": args.session})["count"])
     return 0
 
 

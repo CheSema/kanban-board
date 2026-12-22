@@ -132,6 +132,7 @@ class CliTest(unittest.TestCase):
     def test_close_needs_one_session_or_all(self):
         self.assertEqual(self.run_cli("close")[0], 1)
         self.assertEqual(self.run_cli("close", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--all")[0], 1)
+        self.assertEqual(self.run_cli("close", "--all", "--no-tab")[0], 1)
 
     def test_summary_and_source_commands(self):
         self.run_cli("new", "T", "--kind", "fix", "--id", "t")

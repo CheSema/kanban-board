@@ -83,7 +83,7 @@ The user: "I want to keep them doing if I close tab." Claude Code has this funct
 - The new session can show in the list a moment after `claude --bg` returns: `start` looks up to 10 times. A session that its card cannot link is stopped, and the error names it. Without this it would run on with no card.
 - "New session" is refused for 10 seconds after it opened a tab for the same card: a double click must not start two sessions.
 - "Close" stops a background session (`claude stop`) and closes its tab. The conversation stays, and "Open session" continues it. The button is on the session line of the board card and of the card page; `board close <session>` does the same. The board closes only a session that a card links.
-- "close all" at the end of the status line stops every background session that a card links (`board close --all`). It shows with the number of these sessions, and only while there are some. It asks first and says how many sessions work now. A session that no card links, and a session in a plain tab, stay.
+- "Close detached" in the header stops the detached sessions of the cards: the background sessions that no iTerm2 tab shows and that do nothing now (`board close --no-tab`). A session that the user has open in a tab stays, with its tab. A session that works now stays too: the user closes a tab to let the session go on. The board asks iTerm2 for each tab before it stops anything; when iTerm2 does not answer, it closes nothing. The button shows only while cards have background sessions. `board close --all` closes every background session of the cards; the page does not offer it. It asks first and says how many sessions work now. A session that no card links, and a session in a plain tab, stay.
 - The tab command is `board attach ...; board detached`. When `claude attach` ends (the session stopped, or the user detached), `board detached` takes the tab off the record. So "Open session" never focuses a tab that shows only a shell.
 
 ### The first prompt of a review session
@@ -233,6 +233,7 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - 2026-12-18: A member that is written to the settings while iTerm2 runs does not show until iTerm2 starts again. Seen with the Terminal member: it was in the settings for a day, and no tab had it, also not a tab that was opened after the change.
 - 2026-12-18: The first prompt of a review session. The user: "when opening a session for a review such a prompt is injected as the first". The text comes from the first prompts of the user's own review sessions.
 - 2026-12-22: A review of the session code by three reviewers. Fixed after it: a focus keeps no start claim; the id of a session must have the canonical form before it goes into the tab command; `it2` that does not answer is an error and not "the tab is gone"; "close all" fails when the session list cannot be read; a tab that does not close does not keep the other sessions running.
+- 2026-12-22: "Close detached" is the only close-many action on the page. The user: "close without a tab -- we need only this". Before, "close all" was a small link at the end of the status line, and the user did not see it.
 
 ## Limits
 

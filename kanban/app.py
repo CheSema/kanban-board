@@ -390,9 +390,13 @@ class App:
     def _linked_sessions(loaded) -> set:
         return {s.id for card, _ in loaded.cards for s in card.sessions}
 
-    def close_sessions(self, session_id: Optional[str] = None) -> int:
+    def close_sessions(self, session_id: Optional[str] = None, keep_tabs: bool = False) -> tuple:
         """Stop one background session, or every background session that a card links (None).
-        The conversations stay: "Open session" continues them. Returns how many were stopped.
+        The conversations stay: "Open session" continues them. Returns (how many were stopped, how many
+        were kept for their tab, how many were kept for their work).
+        `keep_tabs`, with "every": only the detached sessions that do nothing now. A session that an
+        iTerm2 tab shows stays, with its tab. A session that works now stays too: the user closes a tab
+        to let the session go on.
         ValueError: the session list cannot be read (an empty list would look like "nothing to close"),
         no card links the session, or a session or its tab did not close: the others are closed first."""
         if self.background is None:
@@ -407,8 +411,14 @@ class App:
             if error:
                 raise ValueError(f"Claude Code's session list cannot be read: {error}")
             ids = sorted(sid for sid in linked if sid in listing and listing[sid].closable)
-        stopped, failed = 0, []
+        stopped, kept, working, failed = 0, 0, 0, []
         tabs = Tabs(self.paths)
+        if keep_tabs and session_id is None:
+            # Asked before anything stops: when iTerm2 does not answer, nobody knows which sessions the
+            # user has open, so nothing is closed.
+            shown = {sid for sid in ids if tabs.get(sid) and self.launcher.tab_exists(tabs.get(sid))}
+            busy = {sid for sid in ids if sid not in shown and listing[sid].state == "working"}
+            ids, kept, working = [sid for sid in ids if sid not in shown | busy], len(shown), len(busy)
         try:
             for sid in ids:
                 tab = tabs.get(sid)   # before the stop: the tab takes itself off the record when its session ends
@@ -428,7 +438,7 @@ class App:
             self._forget_listing()   # the next board reads the list again, also after a failure
         if failed:
             raise ValueError(f"{stopped} closed, {len(failed)} with a problem: " + "; ".join(failed))
-        return stopped
+        return stopped, kept, working
 
     def _start_marker(self, card_id: str):
         if not CARD_ID_RE.match(card_id):
@@ -688,7 +698,10 @@ class App:
         if action == "close":
             # Stop a background session, or all of the board's cards ("all"). Nothing is lost: the
             # conversation stays, and "Open session" continues it.
-            return {"ok": True, "count": self.close_sessions(None if p.get("all") else p["session_id"])}
+            # "keep_tabs" ("Close detached"): only the sessions that no iTerm2 tab shows and that do nothing now.
+            keep = bool(p.get("all") and p.get("keep_tabs"))
+            stopped, kept, working = self.close_sessions(None if p.get("all") else p["session_id"], keep)
+            return {"ok": True, "count": stopped, **({"kept": kept, "working": working} if keep else {})}
         if action == "start":
             # The new tab starts the session in the background and links it to the card (attach.py):
             # Claude Code chooses the id of a background session, so the board cannot link it before.

@@ -355,3 +355,31 @@ class SessionListTest(unittest.TestCase):
         self.in_listing = lambda: None
         self.app.sessions_listed()
         self.assertEqual(len(self.reads), 2)                          # the result from before the stop was dropped
+
+    def test_close_detached_keeps_the_sessions_that_a_tab_shows_and_the_ones_that_work(self):
+        gone, bare, busy = (SID.replace("a", ch) for ch in "bcd")
+        for sid in (gone, bare):
+            self.listing[sid] = Listed(session_id=sid, background=True, short=sid[:8], state="idle")
+        # It has no tab, but it works: the user closed the tab to let it go on.
+        self.listing[busy] = Listed(session_id=busy, background=True, short=busy[:8], state="working")
+        self.link(SID, gone, bare, busy)
+        self.tabs.set(SID, "TAB-1")                                   # the user has this session open
+        self.tabs.set(gone, "TAB-GONE")                               # its tab was closed by hand: the record is stale
+        result = self.app.act("close", {"all": True, "keep_tabs": True})
+        self.assertEqual(result, {"ok": True, "count": 2, "kept": 1, "working": 1})
+        self.assertEqual(sorted(self.stopped), sorted([gone, bare]))
+        self.assertEqual(self.tabs.get(SID), "TAB-1")
+        self.assertEqual(self.calls, [])                              # no tab was closed: the open one stays
+
+    def test_close_detached_closes_nothing_when_iterm_does_not_answer(self):
+        # "No answer" is not "no tab": the session that the user has open would be closed.
+        self.link(SID)
+        self.tabs.set(SID, "TAB-1")
+
+        def no_answer(tab):
+            raise ValueError("it2: timed out")
+        self.app.launcher.tab_exists = no_answer
+        with self.assertRaises(ValueError) as ctx:
+            self.app.act("close", {"all": True, "keep_tabs": True})
+        self.assertIn("timed out", str(ctx.exception))
+        self.assertEqual(self.stopped, [])
