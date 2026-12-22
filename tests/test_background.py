@@ -17,14 +17,20 @@ LIST = [
 class FakeClaude:
     """Answers the claude commands of Background and keeps what was run."""
 
-    def __init__(self, listing=LIST, started="backgrounded · 12ab34cd · c1: fix (idle — send a prompt to start)\n"):
+    def __init__(self, listing=LIST, started="backgrounded · 12ab34cd · c1: fix (idle — send a prompt to start)\n",
+                 late=0):
         self.listing = listing
         self.started = started
-        self.calls = []
+        self.late = late          # how many readings of the list do not have the session yet
+        self.calls, self.timeouts = [], []
 
-    def __call__(self, argv, cwd=None):
+    def __call__(self, argv, cwd=None, timeout=None):
         self.calls.append((argv[1:], cwd))
+        self.timeouts.append(timeout)
         if argv[1] == "agents":
+            if self.late:
+                self.late -= 1
+                return "[]"
             return json.dumps(self.listing)
         return self.started
 
@@ -32,7 +38,8 @@ class FakeClaude:
 class BackgroundTest(unittest.TestCase):
     def background(self, **kw):
         self.claude = FakeClaude(**kw)
-        return Background(find_claude=lambda: "/x/claude", run=self.claude)
+        self.slept = []
+        return Background(find_claude=lambda: "/x/claude", run=self.claude, sleep=self.slept.append)
 
     def test_listing_reads_both_kinds_and_their_states(self):
         got = self.background().listing()
@@ -67,9 +74,23 @@ class BackgroundTest(unittest.TestCase):
             self.background(started="error: not logged in\n").start("/w", "n")
         self.assertIn("not logged in", str(ctx.exception))
 
-    def test_start_fails_when_the_session_is_not_listed(self):
-        with self.assertRaises(ValueError):
-            self.background(listing=[]).start("/w", "n")
+    def test_start_waits_for_the_list_to_show_the_new_session(self):
+        b = self.background(late=2)
+        self.assertEqual(b.start("/w", "c1: fix").session_id, SID)
+        self.assertEqual(len(self.slept), 2)                         # a wait before each new look, none before the first
+
+    def test_start_fails_when_the_session_is_not_listed_and_names_it(self):
+        b = self.background(listing=[])
+        with self.assertRaises(ValueError) as ctx:
+            b.start("/w", "n")
+        self.assertIn("claude stop 12ab34cd", str(ctx.exception))    # it runs: the user must be able to stop it
+        self.assertEqual(len(self.slept), Background.LIST_TRIES - 1)
+
+    def test_the_list_is_read_with_a_short_time_limit(self):
+        # Every board request waits for this read: a hung `claude` must not hold them for a minute.
+        self.background().listing()
+        self.assertEqual(self.claude.timeouts, [Background.LIST_TIMEOUT])
+        self.assertLessEqual(Background.LIST_TIMEOUT, 15)
 
     def test_wake_continues_the_same_session(self):
         b = self.background()

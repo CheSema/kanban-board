@@ -56,9 +56,43 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(inner(self.calls[0]), ["cd", "/Users/me/work/my dir", "&&", BOARD, "attach", SID + ";", BOARD, "detached"])
 
     def test_non_uuid_session_rejected(self):
-        with self.assertRaises(ValueError):
-            self.launcher.open_session("x; rm -rf ~", INFO, None, False)
+        # Only the canonical form: the id goes into a shell command, and uuid.UUID takes more than that.
+        for bad in ("x; rm -rf ~", "{%s}" % SID, SID + "\n", " " + SID, "urn:uuid:" + SID, SID.upper()):
+            with self.assertRaises(ValueError):
+                self.launcher.open_session(bad, INFO, None, False)
         self.assertEqual(self.calls, [])
+
+    def test_a_tool_that_cannot_run_is_an_error_of_the_action(self):
+        from kanban.launcher import run_checked
+        with self.assertRaises(ValueError) as ctx:
+            run_checked(["/no/such/it2", "tab", "new"])
+        self.assertIn("it2", str(ctx.exception))
+
+    def test_tab_exists_says_yes_or_no_and_fails_when_iterm_does_not_answer(self):
+        import os
+        import subprocess
+        import tempfile
+        from unittest import mock
+        from kanban import launcher
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, ignore_errors=True)
+
+        def tool(code):
+            path = os.path.join(folder, f"it2-{code}")
+            with open(path, "w") as f:
+                f.write(f"#!/bin/sh\nexit {code}\n")
+            os.chmod(path, 0o755)
+            return path
+        with mock.patch.object(launcher, "IT2", tool(0)):
+            self.assertTrue(launcher.iterm_tab_exists("TAB"))
+        with mock.patch.object(launcher, "IT2", tool(1)):
+            self.assertFalse(launcher.iterm_tab_exists("TAB"))
+        # No answer is not "no": "no" would open a second tab on the session.
+        with mock.patch.object(launcher, "IT2", "/no/such/it2"), self.assertRaises(ValueError):
+            launcher.iterm_tab_exists("TAB")
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(["it2"], 15)), \
+                self.assertRaises(ValueError):
+            launcher.iterm_tab_exists("TAB")
 
     def test_no_iterm_window_opens_a_new_window(self):
         launcher = Launcher(run=self.calls.append, list_windows=lambda: [])
@@ -126,13 +160,14 @@ class SessionListTest(unittest.TestCase):
         proj = self.paths.projects_dir / "-w"
         proj.mkdir(parents=True)
         (proj / f"{SID}.jsonl").write_text(json.dumps({"type": "user", "cwd": "/w"}) + "\n")
-        self.calls, self.reads, self.fail = [], [], False
+        self.calls, self.reads, self.list_fails = [], [], False
         test = self
 
         class FakeBackground:
             def listing(self):
                 test.reads.append(1)
-                if test.fail:
+                test.in_listing()
+                if test.list_fails:
                     raise ValueError("claude not found")
                 return dict(test.listing)
 
@@ -140,12 +175,18 @@ class SessionListTest(unittest.TestCase):
                 if session_id == test.broken:
                     raise ValueError("claude: no such session")
                 test.stopped.append(session_id)
-                return True
-        self.listing, self.stopped, self.broken = {SID: IN_BACKGROUND}, [], None
-        self.app = App(self.paths, launcher=Launcher(run=self.calls.append, list_windows=lambda: [],
-                                                     tab_exists=lambda tab: tab == "TAB-1"),
-                       run_gh=lambda a: "{}", clock=lambda: datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc),
-                       background=FakeBackground())
+                return test.listing[session_id].closable
+
+        def run(argv):
+            self.calls.append(argv)
+            if argv[:4] == [IT2, "session", "close", "--force"] and argv[-1] in self.stuck_tabs:
+                raise ValueError("it2: the tab does not close")
+        self.listing, self.stopped, self.broken, self.stuck_tabs = {SID: IN_BACKGROUND}, [], None, set()
+        self.in_listing = lambda: None
+        self.now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+        self.app = App(self.paths, launcher=Launcher(run=run, list_windows=lambda: [],
+                                                     tab_exists=lambda tab: tab in ("TAB-1", "TAB-2")),
+                       run_gh=lambda a: "{}", clock=lambda: self.now, background=FakeBackground())
         self.tabs = Tabs(self.paths)
 
     def test_open_attaches_a_new_tab_then_focuses_the_tab_on_record(self):
@@ -155,6 +196,17 @@ class SessionListTest(unittest.TestCase):
         self.app.registry.release_launch(SID)
         self.assertEqual(self.app.act("open", {"session_id": SID})["result"], "focused")
         self.assertEqual(self.calls[1], [IT2, "session", "focus", "TAB-1"])
+        # A focus starts no process, so it holds no claim: the next click works at once.
+        self.assertEqual(self.app.act("open", {"session_id": SID})["result"], "focused")
+
+    def test_open_says_why_the_session_list_cannot_be_read(self):
+        self.list_fails = True
+        with self.assertRaises(ValueError) as ctx:
+            self.app.act("open", {"session_id": SID})
+        self.assertIn("claude not found", str(ctx.exception))
+        self.assertEqual(self.calls, [])
+        self.list_fails = False                                             # the failed click holds no claim
+        self.assertEqual(self.app.act("open", {"session_id": SID})["result"], "attached")
 
     def test_board_reads_the_list_once_in_a_while_and_open_reads_it_fresh(self):
         self.app.board()
@@ -164,7 +216,7 @@ class SessionListTest(unittest.TestCase):
         self.assertEqual(len(self.reads), 2)
 
     def test_a_failing_list_is_an_error_on_the_board_not_a_broken_board(self):
-        self.fail = True
+        self.list_fails = True
         board = self.app.board()
         self.assertIn({"card": "", "message": "session states: claude not found"}, board["errors"])
 
@@ -217,10 +269,89 @@ class SessionListTest(unittest.TestCase):
         self.broken = SID
         with self.assertRaises(ValueError) as ctx:
             self.app.act("close", {"all": True})
-        self.assertIn("1 closed, 1 not", str(ctx.exception))
+        self.assertIn("1 closed, 1 with a problem", str(ctx.exception))
         self.assertEqual(self.stopped, [other])
 
     def test_close_without_the_list_is_refused(self):
         from kanban.app import App
         with self.assertRaises(ValueError):
             App(self.paths, launcher=self.app.launcher, run_gh=lambda a: "{}").act("close", {"all": True})
+
+    def test_close_all_fails_when_the_list_cannot_be_read(self):
+        # An empty list would read as "nothing to close" while the sessions run on.
+        self.link(SID)
+        self.list_fails = True
+        with self.assertRaises(ValueError) as ctx:
+            self.app.act("close", {"all": True})
+        self.assertIn("claude not found", str(ctx.exception))
+        self.assertEqual(self.stopped, [])
+
+    def test_close_refuses_a_session_that_no_card_links(self):
+        with self.assertRaises(ValueError):
+            self.app.act("close", {"session_id": SID})
+        self.assertEqual(self.stopped, [])
+
+    def test_a_tab_that_does_not_close_is_reported_and_the_other_sessions_still_stop(self):
+        other = SID.replace("a", "b")
+        self.listing[other] = Listed(session_id=other, background=True, short="b", state="idle")
+        self.link(SID, other)
+        self.tabs.set(SID, "TAB-1")
+        self.tabs.set(other, "TAB-2")
+        self.stuck_tabs = {"TAB-1"}
+        self.app.board()
+        with self.assertRaises(ValueError) as ctx:
+            self.app.act("close", {"all": True})
+        self.assertIn("its tab did not close", str(ctx.exception))
+        self.assertEqual(sorted(self.stopped), sorted([SID, other]))    # one bad tab does not keep the others running
+        self.assertEqual((self.tabs.get(SID), self.tabs.get(other)), ("", ""))
+        before = len(self.reads)
+        self.app.board()
+        self.assertEqual(len(self.reads), before + 1)                   # the list is read again, also after a failure
+
+    def test_close_of_a_stopped_session_still_closes_the_tab_it_left(self):
+        self.listing[SID] = Listed(session_id=SID, background=True, short="aaaaaaaa", state="stopped")
+        self.link(SID)
+        self.tabs.set(SID, "TAB-1")
+        self.assertEqual(self.app.act("close", {"session_id": SID}), {"ok": True, "count": 0})
+        self.assertEqual(self.calls, [[IT2, "session", "close", "--force", "--session", "TAB-1"]])
+
+    def test_a_second_new_session_for_the_card_at_once_is_refused(self):
+        from datetime import timedelta
+        self.link(SID)
+        self.app.act("start", {"card": "c1"})
+        with self.assertRaises(ValueError) as ctx:
+            self.app.act("start", {"card": "c1", "empty": True})      # a double click
+        self.assertIn("starting", str(ctx.exception))
+        # Another process (the CLI next to the server) is refused too: the claim is a file.
+        from kanban.app import App
+        other = App(self.paths, launcher=self.app.launcher, run_gh=lambda a: "{}", clock=lambda: self.now)
+        with self.assertRaises(ValueError):
+            other.act("start", {"card": "c1"})
+        self.assertEqual(len(self.calls), 1)
+        self.now += timedelta(seconds=11)
+        self.app.act("start", {"card": "c1"})
+        self.assertEqual(len(self.calls), 2)
+
+    def test_readers_at_the_same_time_share_one_read_and_a_reset_is_not_lost(self):
+        import threading
+        entered, go = threading.Event(), threading.Event()
+
+        def slow():
+            entered.set()
+            self.assertTrue(go.wait(5))
+        self.in_listing = slow
+        results = []
+        readers = [threading.Thread(target=lambda: results.append(self.app.sessions_listed())) for _ in range(2)]
+        readers[0].start()
+        self.assertTrue(entered.wait(5))
+        readers[1].start()                                            # waits for the read in flight
+        reset = threading.Thread(target=self.app._forget_listing)     # a session stopped meanwhile
+        reset.start()
+        go.set()
+        for t in readers + [reset]:
+            t.join(5)
+        self.assertEqual(len(self.reads), 1)                          # one `claude agents`, not one per reader
+        self.assertEqual(len(results), 2)
+        self.in_listing = lambda: None
+        self.app.sessions_listed()
+        self.assertEqual(len(self.reads), 2)                          # the result from before the stop was dropped

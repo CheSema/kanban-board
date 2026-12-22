@@ -236,7 +236,7 @@ def mutate(store: Store, card_id: str, fn: Callable[[Card], Card], now: datetime
     card, mtime = store.load(card_id)
     if expected_mtime_ns is not None and expected_mtime_ns != mtime:
         raise ConflictError(f"card {card_id!r} changed since it was loaded")
-    if guard_since is not None and card.updated > guard_since and card.updated_by not in ("refresher", "board"):
+    if guard_since is not None and card.updated > guard_since and card.updated_by != "refresher":
         # A refresh run must not overwrite what the user or a session changed while it ran.
         raise ConflictError("card changed during the refresh")
     new = fn(card)

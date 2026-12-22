@@ -160,7 +160,8 @@ class Refresher:
         summary_at = _ts(card.summary_updated)
         if summary_at is None:
             return True
-        if _ts(card.updated) > summary_at and card.updated_by != "refresher":
+        # A move by the board is no change of the user: the PR change behind it shows in _links_changed.
+        if _ts(card.updated) > summary_at and card.updated_by not in ("refresher", "board"):
             return True
         activity = self._last_activity(card, sessions)
         if activity is not None and activity > summary_at:

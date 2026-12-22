@@ -126,7 +126,7 @@ function quickMove(card) {
   const next = nextStage(card);
   const list = h("select", { class: "quick-list", "data-help": "Move the card to any stage.",
     onclick: e => e.stopPropagation(),
-    onchange: e => { const to = e.target.value; e.target.value = ""; if (to) moveCard(card, to); } },
+    onchange: e => { const to = e.target.value; e.target.value = ""; e.target.blur(); if (to) moveCard(card, to); } },
     h("option", { value: "" }, "⋯"),
     stagesOf(card.kind).filter(s => s !== card.stage).map(s => h("option", { value: s }, s)));
   return h("span", { class: "quick" },
@@ -182,6 +182,10 @@ function cardEl(card, showSummary = true, showStatus = true) {
                                         : "This move is your decision: the board does not make it by itself.",
       onclick: e => { e.stopPropagation(); moveCard(card, card.suggestion.stage); } },
       `→ ${card.suggestion.stage} (${card.suggestion.reason})`) : null);
+  // A press on the quick controls must open the list or press the button, not start a drag of the card.
+  const quick = el.querySelector(".quick");
+  quick.addEventListener("mouseenter", () => { el.draggable = false; });
+  quick.addEventListener("mouseleave", () => { el.draggable = true; });
   el.addEventListener("dragstart", e => {
     e.dataTransfer.setData("text/plain", card.id);
     e.dataTransfer.effectAllowed = "move";
@@ -271,7 +275,7 @@ function backgroundNodes() {
 function renderRefresher() {
   const r = board.refresher;
   const el = document.getElementById("refresher");
-  if (!r) { el.replaceChildren(...backgroundNodes()); return; }
+  if (!r) { el.replaceChildren(...backgroundNodes()); el.classList.remove("paused"); delete el.dataset.help; return; }
   let text = summariesText(r);
   const i = board.intake;
   if (i && i.time) {
@@ -325,7 +329,24 @@ function restoreView(anchor, pageY) {
   else window.scrollTo(window.scrollX, pageY);
 }
 
+// A redraw rebuilds every card, and with it a list that the user has open (the "⋯" of a card, "Link to
+// card…"): the open list would close and the choice would be lost. So a redraw waits while such a list
+// has the focus, but not longer than RENDER_WAIT_MS: a list that only keeps the focus must not freeze the board.
+const RENDER_WAIT_MS = 15000;
+let renderWaits = null;
+function listInUse() {
+  const el = document.activeElement;
+  return !!el && el.matches("#board select, #unlinked select");
+}
+document.addEventListener("focusout", () => setTimeout(() => {
+  if (renderWaits !== null && !listInUse()) { clearTimeout(renderWaits); renderWaits = null; render(); }
+}));
+
 function render() {
+  if (listInUse() && renderWaits === null) {
+    renderWaits = setTimeout(() => { renderWaits = null; document.activeElement.blur(); render(); }, RENDER_WAIT_MS);
+  }
+  if (renderWaits !== null) return;
   // A redraw rebuilds the page: keep the view (see restoreView) and each row's horizontal scroll.
   const anchor = viewAnchor();
   const pageY = window.scrollY;
@@ -365,7 +386,7 @@ function allCards() {
 }
 
 function cardPicker(onPick) {
-  const sel = h("select", { onchange: () => { const c = findCard(sel.value); sel.value = ""; if (c) onPick(c); } },
+  const sel = h("select", { onchange: () => { const c = findCard(sel.value); sel.value = ""; sel.blur(); if (c) onPick(c); } },
     h("option", { value: "" }, "Link to card…"),
     allCards().map(c => h("option", { value: c.id }, `${c.id} — ${c.title}`)));
   return sel;
@@ -392,25 +413,43 @@ const escapeHtml = text => text.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&
 
 // Slack reads "#" with 3 or 6 hex digits as a colour and puts a colour square next to it, so a
 // reference such as #123456 gets one. A zero-width space after the "#" stops that; the text looks the same.
-const slackSafe = text => text.replace(/#(?=(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z]))/g, "#\u200B");
+const SLACK_COLOUR_RE = /#(?=(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z]))/g;
+const slackSafe = text => text.replace(SLACK_COLOUR_RE, "#\u200B");
 
 // A backtick in the plain text of a paste makes Slack read the paste as markdown: it takes the plain
 // text and drops the rich text, and with it every link (seen 2026-12-21: one code word was enough).
 // So a word in backticks becomes rich-text code, and no backtick stays in either form of the copy.
 const CODE_RE = /`([^`]+)`/g;
-const slackPlain = text => slackSafe(text.replace(CODE_RE, "$1").replace(/`/g, ""));
-function slackRich(text) {
-  let out = "", at = 0;
+// The pieces of a text: plain runs and code words (the words in backticks), with no backtick left.
+function slackPieces(text) {
+  const pieces = [];
+  let at = 0;
   for (const m of text.matchAll(CODE_RE)) {
-    out += escapeHtml(slackSafe(text.slice(at, m.index).replace(/`/g, ""))) + `<code>${escapeHtml(m[1])}</code>`;
+    pieces.push({ text: text.slice(at, m.index).replace(/`/g, ""), code: false }, { text: m[1], code: true });
     at = m.index + m[0].length;
   }
-  return out + escapeHtml(slackSafe(text.slice(at).replace(/`/g, "")));
+  pieces.push({ text: text.slice(at).replace(/`/g, ""), code: false });
+  return pieces.filter(p => p.text);
+}
+const slackPlain = text => slackSafe(slackPieces(text).map(p => p.text).join(""));
+// The colour pattern is looked for in the whole text, as in the plain form: a reference inside a code
+// word, and a "#" right before one, get the zero-width space too.
+function slackRich(text) {
+  const pieces = slackPieces(text);
+  const marks = new Set([...pieces.map(p => p.text).join("").matchAll(SLACK_COLOUR_RE)].map(m => m.index));
+  let at = 0, out = "";
+  for (const p of pieces) {
+    let safe = "";
+    for (let i = 0; i < p.text.length; i++) safe += p.text[i] + (marks.has(at + i) ? "\u200B" : "");
+    at += p.text.length;
+    out += p.code ? `<code>${escapeHtml(safe)}</code>` : escapeHtml(safe);
+  }
+  return out;
 }
 
 // The report as rich text for a paste into Slack: the short references stay links.
 function reportHtml(lines) {
-  return lines.map(line => line.parts.map(p => p.url ? `<a href="${escapeHtml(p.url)}">${slackRich(p.text)}</a>`
+  return lines.map(line => line.parts.map(p => isWebUrl(p.url) ? `<a href="${escapeHtml(p.url)}">${slackRich(p.text)}</a>`
     : slackRich(p.text)).join("")).join("<br>");
 }
 
@@ -447,7 +486,7 @@ async function showReport(since, until, details = false) {
   const draw = () => {
     lines = lines.filter((line, i) => line.kind !== "label" || (lines[i + 1] && lines[i + 1].kind === "item"));
     compact.replaceChildren(...lines.map(line => h("div", { class: `rp-${line.kind}` },
-      line.parts.map(p => p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.text) : p.text),
+      line.parts.map(p => isWebUrl(p.url) ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.text) : p.text),
       line.kind === "item" || line.kind === "reviews" ? h("button", { class: "rp-drop", type: "button",
         "data-help": "Take this line out of the copy. It comes back when you open the report again.",
         onclick: () => { lines = lines.filter(l => l !== line); draw(); } }, "×") : null)));
@@ -557,7 +596,11 @@ function openDetail(id, e) {
 }
 
 function middleClickOpens(id) {
-  return e => { if (e.button === 1) { e.preventDefault(); openDetail(id, e); } };
+  return e => {
+    if (e.button !== 1 || e.target.closest("button, select, input")) return;   // a control of the card is not the card
+    e.preventDefault();
+    openDetail(id, e);
+  };
 }
 
 // A click on the backdrop, outside the dialog box, closes the dialog. A drag that starts inside

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from datetime import date, datetime, timezone
@@ -16,14 +17,14 @@ from kanban.family import SyncCache, card_families
 from kanban.fsutil import atomic_write
 from kanban.launcher import Launcher
 from kanban.live import LiveRegistry
-from kanban.model import DEFAULT_PRIORITY, SIDE_STAGES, Card, row_of, stages_of
+from kanban.model import DEFAULT_PRIORITY, SIDE_STAGES, Card, CardError, row_of, stages_of
 from kanban.pages import card_pages
 from kanban.paths import Paths
 from kanban.moves import look_key
 from kanban.prstatus import PRStatusCache, card_prs, failing_key, gh_json, is_issue_url, is_pr_url, pr_left
 from kanban.refresher import read_status
 from kanban.sessions import SessionIndex
-from kanban.store import ConflictError, Store
+from kanban.store import CARD_ID_RE, ConflictError, Store
 
 _RUN_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/(\d+)(?:/job/\d+)?$")
 _OWN_CARD_PAGE = re.compile(r"^http://(?:127\.0\.0\.1|localhost)(?::\d+)?/card/([A-Za-z0-9._-]+)(?:[/?#].*)?$")   # a card's page on the board
@@ -53,6 +54,9 @@ class App:
         # and treats every session as one that does not run in the background.
         self.background = background
         self._listing = (float("-inf"), {}, "")   # (read at, session id -> Listed, error)
+        # Held for the whole read: readers at the same time share one `claude agents`, and a reset
+        # (a session was stopped) waits for a read in flight, so that read cannot bring the old list back.
+        self._listing_lock = threading.Lock()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.gh = run_gh or gh_json   # runs `gh <args>` and returns its output
         self._lock = threading.Lock()
@@ -317,13 +321,23 @@ class App:
     def _auto_moves_file(self):
         return self.paths.cache_dir / "auto-moves.json"
 
+    AUTO_MOVE_FIELDS = ("key", "from", "to", "reason", "time")
+
     def _auto_moves(self) -> dict:
-        """Card id -> the last move the board made by itself: {"key": "<from>><to>", "from", "to", "reason", "time"}."""
+        """Card id -> the last move the board made by itself: {"key": "<from>><to>", "from", "to", "reason", "time"}.
+        The file is a cache: an unreadable file or entry counts as no record (the cost: a card that the
+        user moved back can move once more), and the next pass writes a good file."""
         try:
             data = json.loads(self._auto_moves_file().read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        return data if isinstance(data, dict) else {}
+        except ValueError as e:
+            print(f"board: {self._auto_moves_file()} is not readable ({e}): it counts as empty", file=sys.stderr)
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {card: rec for card, rec in data.items()
+                if isinstance(rec, dict) and all(isinstance(rec.get(f), str) for f in self.AUTO_MOVE_FIELDS)}
 
     def apply_suggestions(self) -> list:
         """Apply the stage suggestions that are facts of GitHub (a PR merged, entered or left the merge
@@ -332,31 +346,44 @@ class App:
 
         The board makes a move once for each fact. When the card is back in the stage it came from and
         the same suggestion holds, somebody moved it back: the board leaves it there, and the suggestion
-        stays a button. The fact is new again when the suggestion was gone in between."""
+        stays a button. The fact is new again when the suggestion was gone in between.
+
+        A card whose refresh run works now waits for the next pass: the run reads the card and writes it
+        back, and a move in between would look to it like a change of the user."""
         board = self.board()
-        records = self._auto_moves()
-        before = json.dumps(records, sort_keys=True)
         cards = [c for row in board["rows"] for col in row["columns"] for c in col["cards"]]
+        on_board = {c["id"] for c in cards}
+        read = self._auto_moves()
+        records = {card: rec for card, rec in read.items() if card in on_board}   # a card that is gone needs none
+        dirty = records != read
         moved = []
-        for card in cards:
-            sug, last = card["suggestion"], records.get(card["id"])
-            if not sug or not sug.get("auto"):
-                if last and card["stage"] != last["to"]:
-                    del records[card["id"]]   # the fact is gone and the card is elsewhere: the next one is new
-                continue
-            key = f"{card['stage']}>{sug['stage']}"
-            if last and last["key"] == key:
-                continue                      # the board made this move, and the card was moved back
-            try:
-                actions.mutate(self.store, card["id"], lambda c, to=sug["stage"]: actions.move(c, to), self.clock(),
-                               int(card["mtime_ns"]), by="board")
-            except (ConflictError, ValueError, KeyError):
-                continue                      # the card changed since the board was read: the next pass decides
-            records[card["id"]] = {"key": key, "from": card["stage"], "to": sug["stage"], "reason": sug["reason"],
-                                   "time": actions.iso_now(self.clock())}
-            moved.append((card["id"], card["stage"], sug["stage"], sug["reason"]))
-        if json.dumps(records, sort_keys=True) != before:
-            atomic_write(self._auto_moves_file(), json.dumps(records))
+        try:
+            for card in cards:
+                sug, last = card["suggestion"], records.get(card["id"])
+                if not sug or not sug.get("auto"):
+                    if last and card["stage"] != last["to"]:
+                        del records[card["id"]]   # the fact is gone and the card is elsewhere: the next one is new
+                        dirty = True
+                    continue
+                key = f"{card['stage']}>{sug['stage']}"
+                if last and last["key"] == key:
+                    continue                      # the board made this move, and the card was moved back
+                if (card.get("refresh") or {}).get("state") == "running":
+                    continue
+                try:
+                    actions.mutate(self.store, card["id"], lambda c, to=sug["stage"]: actions.move(c, to), self.clock(),
+                                   int(card["mtime_ns"]), by="board")
+                except (ConflictError, CardError, ValueError, KeyError):
+                    continue                      # the card changed since the board was read: the next pass decides
+                records[card["id"]] = {"key": key, "from": card["stage"], "to": sug["stage"], "reason": sug["reason"],
+                                       "time": actions.iso_now(self.clock())}
+                # At once, not after the loop: a failure later in the pass must not lose the record of this move.
+                atomic_write(self._auto_moves_file(), json.dumps(records))
+                dirty = False
+                moved.append((card["id"], card["stage"], sug["stage"], sug["reason"]))
+        finally:
+            if dirty:
+                atomic_write(self._auto_moves_file(), json.dumps(records))
         return moved
 
     @staticmethod
@@ -365,51 +392,93 @@ class App:
 
     def close_sessions(self, session_id: Optional[str] = None) -> int:
         """Stop one background session, or every background session that a card links (None).
-        The conversations stay: "Open session" continues them. Returns how many were stopped."""
+        The conversations stay: "Open session" continues them. Returns how many were stopped.
+        ValueError: the session list cannot be read (an empty list would look like "nothing to close"),
+        no card links the session, or a session or its tab did not close: the others are closed first."""
         if self.background is None:
             raise ValueError("this board cannot reach Claude Code's sessions")
+        linked = self._linked_sessions(self.store.load_all())
         if session_id is not None:
+            if session_id not in linked:
+                raise ValueError("no card links this session: the board closes only the sessions of its cards")
             ids = [session_id]
         else:
-            listing = self.sessions_listed(fresh=True)[0]
-            ids = sorted(sid for sid in self._linked_sessions(self.store.load_all())
-                         if sid in listing and listing[sid].closable)
+            listing, error = self.sessions_listed(fresh=True)
+            if error:
+                raise ValueError(f"Claude Code's session list cannot be read: {error}")
+            ids = sorted(sid for sid in linked if sid in listing and listing[sid].closable)
         stopped, failed = 0, []
         tabs = Tabs(self.paths)
-        for sid in ids:
-            tab = tabs.get(sid)   # before the stop: the tab takes itself off the record when its session ends
-            try:
-                stopped += 1 if self.background.stop(sid) else 0
-            except (ValueError, OSError, subprocess.SubprocessError) as e:
-                failed.append(f"{sid[:8]}: {e}")
-                continue
-            if tab:
+        try:
+            for sid in ids:
+                tab = tabs.get(sid)   # before the stop: the tab takes itself off the record when its session ends
                 try:
-                    self.launcher.close_tab(tab)   # it shows only a shell prompt now
-                except ValueError:
-                    pass                           # the user closed it before
-                tabs.forget(sid, tab)
-        self._listing = (float("-inf"), {}, "")   # the next board reads the list again
+                    stopped += 1 if self.background.stop(sid) else 0
+                except (ValueError, OSError, subprocess.SubprocessError) as e:
+                    failed.append(f"{sid[:8]}: {e}")
+                    continue
+                if tab:
+                    try:
+                        if self.launcher.tab_exists(tab):
+                            self.launcher.close_tab(tab)   # it shows only a shell prompt now
+                    except ValueError as e:
+                        failed.append(f"{sid[:8]}: the session stopped, but its tab did not close: {e}")
+                    tabs.forget(sid, tab)
+        finally:
+            self._forget_listing()   # the next board reads the list again, also after a failure
         if failed:
-            raise ValueError(f"{stopped} closed, {len(failed)} not: " + "; ".join(failed))
+            raise ValueError(f"{stopped} closed, {len(failed)} with a problem: " + "; ".join(failed))
         return stopped
 
+    def _start_marker(self, card_id: str):
+        if not CARD_ID_RE.match(card_id):
+            raise ValueError(f"invalid card id {card_id!r}")
+        return self.paths.cache_dir / "starting" / card_id
+
+    def _claim_start(self, card_id: str, now: float) -> bool:
+        """Claim the right to open a tab with a new session of the card; False while another start is
+        young. A file, not memory: the server, the CLI and the terminal board are different processes."""
+        marker = self._start_marker(card_id)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(2):
+            try:
+                fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                try:
+                    claimed = float(marker.read_text(encoding="utf-8") or 0)
+                except (FileNotFoundError, ValueError):
+                    claimed = 0.0
+                if now - claimed < self.START_SECONDS:
+                    return False
+                marker.unlink(missing_ok=True)   # an old claim: remove it, then try for a new one
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(repr(now))
+            return True
+        return False
+
     LISTING_SECONDS = 5   # how long the board trusts one reading of Claude Code's session list
+    START_SECONDS = 10    # how long "New session" is refused for a card after it opened a tab for it
 
     def sessions_listed(self, fresh: bool = False) -> tuple:
         """(session id -> Listed, error text) from Claude Code's list of sessions; ({}, "") without it.
         A reading serves LISTING_SECONDS: the page asks for the board every few seconds."""
         if self.background is None:
             return {}, ""
-        read_at, listing, error = self._listing
-        now = time.monotonic()
-        if fresh or now - read_at > self.LISTING_SECONDS:
-            try:
-                listing, error = self.background.listing(), ""
-            except (ValueError, OSError, subprocess.SubprocessError) as e:
-                listing, error = {}, str(e)
-            self._listing = (now, listing, error)
-        return listing, error
+        with self._listing_lock:
+            read_at, listing, error = self._listing
+            if fresh or time.monotonic() - read_at > self.LISTING_SECONDS:
+                try:
+                    listing, error = self.background.listing(), ""
+                except (ValueError, OSError, subprocess.SubprocessError) as e:
+                    listing, error = {}, str(e)
+                self._listing = (time.monotonic(), listing, error)
+            return listing, error
+
+    def _forget_listing(self) -> None:
+        """The list changed (a session was stopped): the next reader asks Claude Code again."""
+        with self._listing_lock:
+            self._listing = (float("-inf"), {}, "")
 
     def _writer(self):
         """Who writes, and since when a refresh run must not overwrite others' changes."""
@@ -602,14 +671,19 @@ class App:
             if not is_live and not self.registry.claim_launch(sid, now.timestamp()):
                 raise ValueError("session is starting; try again in a few seconds")
             try:
-                listed = self.sessions_listed(fresh=True)[0].get(sid)
+                listing, error = self.sessions_listed(fresh=True)
+                if error:
+                    # Without the list the board cannot tell a background session from one in a plain tab.
+                    raise ValueError(f"Claude Code's session list cannot be read: {error}")
                 result = self.launcher.open_session(sid, self.index.get(sid),
                                                     self.registry.get(sid) if is_live else None, is_live,
-                                                    listed, Tabs(self.paths).get(sid))
+                                                    listing.get(sid), Tabs(self.paths).get(sid))
             except Exception:
                 if not is_live:
                     self.registry.release_launch(sid)
                 raise
+            if result == "focused" and not is_live:
+                self.registry.release_launch(sid)   # a focus starts no process: the next click may come at once
             return {"ok": True, "result": result}
         if action == "close":
             # Stop a background session, or all of the board's cards ("all"). Nothing is lost: the
@@ -618,6 +692,14 @@ class App:
         if action == "start":
             # The new tab starts the session in the background and links it to the card (attach.py):
             # Claude Code chooses the id of a background session, so the board cannot link it before.
-            self.launcher.new_session(self.store.load(p["card"])[0], bool(p.get("empty")))
+            card = self.store.load(p["card"])[0]
+            # A double click must not start two sessions: the tab needs a few seconds to start and link one.
+            if not self._claim_start(card.id, now.timestamp()):
+                raise ValueError("a session for this card is starting; try again in a few seconds")
+            try:
+                self.launcher.new_session(card, bool(p.get("empty")))
+            except Exception:
+                self._start_marker(card.id).unlink(missing_ok=True)   # no tab opened: the next click may try again
+                raise
             return {"ok": True, "result": "started"}
         raise ValueError(f"unknown action {action!r}")

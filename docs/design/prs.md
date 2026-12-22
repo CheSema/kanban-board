@@ -189,7 +189,9 @@ The board applies a suggestion by itself, right after it reads the PR states (`A
 
 - The card file gets `updated_by = "board"`, and the journal records the move with `by: board`. It is not the user's own work in the week report.
 - The board makes a move once for each fact (`cache/auto-moves.json` holds the last move of each card). When the card is back in the stage it came from and the same suggestion holds, somebody moved it back: the board leaves it there, and the suggestion shows as a button. The fact is new again when the suggestion was gone in between.
-- A card that changed since the board was read is left for the next pass.
+- A card that changed since the board was read is left for the next pass. So is a card whose refresh run works now: the run reads the card and writes it back, and a move in between would look to it like a change of the user.
+- Each move is written to `cache/auto-moves.json` at once, so a failure later in the pass does not lose it. The file is a cache: an unreadable file or entry counts as no record, and the record of a card that left the board is dropped.
+- A move by the board is no reason for a new summary. The PR change behind the move is one already.
 - For 24 hours the card says "moved from <stage> by the board: <reason>", with "undo".
 - A refresh run may still move its card: it knows what facts cannot show, for example an issue that was closed as fixed.
 

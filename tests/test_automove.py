@@ -85,6 +85,93 @@ class AutoMoveTest(unittest.TestCase):
         pr_poll_step(self.app, float("-inf"), 1000.0)
         self.assertEqual((reads, self.stage()), ([False], "done"))
 
+    def test_a_card_moved_to_a_third_stage_starts_fresh(self):
+        self.pr(in_queue=True)
+        self.app.apply_suggestions()                                          # posted -> merge-queue
+        self.user_moves("reviewing")                                          # neither where it was nor where it came from
+        self.assertEqual(self.app.apply_suggestions(), [])                    # "reviewing" has no offer: the record goes
+        self.assertEqual(self.app._auto_moves(), {})
+        self.user_moves("posted")
+        self.app.apply_suggestions()                                          # the same fact, but a new situation
+        self.assertEqual(self.stage(), "merge-queue")
+
+    def test_work_cards_follow_their_prs_and_a_card_put_aside_stays(self):
+        work = "https://github.com/example-org/app/pull/8"
+        self.app.store.save(make_card(id="work", stage="review", links=[work]), None)
+        self.app.store.save(make_card(id="aside", stage="blocked", blocked_by="a decision", resume_stage="review",
+                                      links=[work]), None)
+        self.app.prs._entries[work] = PRStatus(url=work, state="OPEN", review="APPROVED", checks="pass", fetched=0.0,
+                                               in_queue=True)
+        self.assertEqual(self.app.apply_suggestions(), [("work", "review", "merge-queue", "in the merge queue")])
+        self.app.prs._entries[work] = PRStatus(url=work, state="MERGED", review="APPROVED", checks="pass", fetched=0.0)
+        self.assertEqual(self.app.apply_suggestions(), [("work", "merge-queue", "backports", "all PRs merged")])
+        self.assertEqual(self.app.store.load("aside")[0].stage, "blocked")    # only the user takes a card out of blocked
+
+    def test_a_card_whose_refresh_run_works_now_waits(self):
+        # The run reads the card and writes it back: a move in between would look like a change of the user to it.
+        self.pr("MERGED")
+        board = self.app.board()
+        card = next(c for r in board["rows"] for col in r["columns"] for c in col["cards"])
+        card["refresh"] = {"state": "running", "detail": "", "reason": ""}
+        real = self.app.board
+        self.app.board = lambda *a, **k: board
+        self.assertEqual(self.app.apply_suggestions(), [])
+        self.assertEqual(self.stage(), "posted")
+        self.app.board = real                                                 # the run ended
+        self.assertEqual(len(self.app.apply_suggestions()), 1)
+
+    def test_every_move_is_on_record_at_once(self):
+        # A failure later in the pass must not lose the record of a move that is made: without it the
+        # board would move a card again after the user moved it back.
+        from unittest import mock
+        from kanban import actions
+        other = "https://github.com/example-org/app/pull/9"
+        self.app.store.save(make_card(id="rev2", kind="review", stage="posted", source=other, links=[other]), None)
+        self.pr("MERGED")
+        self.app.prs._entries[other] = PRStatus(url=other, state="MERGED", review="", checks="pass", fetched=0.0)
+        real, calls = actions.mutate, []
+
+        def second_fails(*a, **k):
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError("disk full")
+            return real(*a, **k)
+        with mock.patch.object(actions, "mutate", second_fails), self.assertRaises(OSError):
+            self.app.apply_suggestions()
+        done = [c for c in ("rev", "rev2") if self.app.store.load(c)[0].stage == "done"]
+        self.assertEqual(len(done), 1)
+        self.assertEqual(sorted(self.app._auto_moves()), done)                # the move that was made is on record
+        self.assertEqual(len(self.app.apply_suggestions()), 1)                # the next pass does the rest
+
+    def test_a_card_that_became_unreadable_does_not_stop_the_pass(self):
+        from unittest import mock
+        from kanban import actions
+        from kanban.model import CardError
+        other = "https://github.com/example-org/app/pull/9"
+        self.app.store.save(make_card(id="rev2", kind="review", stage="posted", source=other, links=[other]), None)
+        self.pr("MERGED")
+        self.app.prs._entries[other] = PRStatus(url=other, state="MERGED", review="", checks="pass", fetched=0.0)
+        real, calls = actions.mutate, []
+
+        def first_is_broken(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                raise CardError("rev", "the file is not a card")
+            return real(*a, **k)
+        with mock.patch.object(actions, "mutate", first_is_broken):
+            self.assertEqual(len(self.app.apply_suggestions()), 1)
+
+    def test_a_broken_record_file_does_not_stop_the_board(self):
+        file = self.paths.cache_dir / "auto-moves.json"
+        for text in ("not json", "[1, 2]", '{"rev": {"key": 7}}', '{"rev": "x", "gone": {"key": "a>b", "from": "a", "to": "b", '
+                                                                  '"reason": "r", "time": "2026-12-21T12:00:00Z"}}'):
+            file.write_text(text, encoding="utf-8")
+            self.assertEqual(self.card_view()["auto_moved"], None)            # the board still draws
+            self.assertEqual(self.app._auto_moves().get("rev"), None)
+        self.pr("MERGED")
+        self.app.apply_suggestions()                                          # ... and the pass writes a good file
+        self.assertEqual(list(self.app._auto_moves()), ["rev"])               # the record of a card that is gone went too
+
     def test_an_offer_that_is_the_users_decision_is_not_applied(self):
         board = self.app.board()
         card = next(c for r in board["rows"] for col in r["columns"] for c in col["cards"])

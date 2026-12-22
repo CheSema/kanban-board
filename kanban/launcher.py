@@ -26,6 +26,8 @@ def run_checked(argv: list) -> None:
     except subprocess.CalledProcessError as e:
         message = (e.stderr or e.stdout or "").strip() or f"exit status {e.returncode}"
         raise ValueError(f"{os.path.basename(argv[0])}: {message}") from None
+    except (OSError, subprocess.TimeoutExpired) as e:   # the tool is missing, or iTerm2 does not answer
+        raise ValueError(f"{os.path.basename(argv[0])}: {e}") from None
 
 
 def list_iterm_windows() -> list:
@@ -36,16 +38,24 @@ def list_iterm_windows() -> list:
 
 def iterm_tab_exists(iterm_session: str) -> bool:
     """Asks iTerm2 for a variable of the session. `it2 session list` does not serve here: it names only
-    the member of a workgroup that is in front, and the chat is not in front while the user reads the card."""
-    return subprocess.run([IT2, "session", "get-var", "session.name", "--session", iterm_session],
-                          capture_output=True, timeout=15).returncode == 0
+    the member of a workgroup that is in front, and the chat is not in front while the user reads the card.
+    ValueError: iTerm2 did not answer, so nobody knows; "no" would open a second tab on the session."""
+    try:
+        return subprocess.run([IT2, "session", "get-var", "session.name", "--session", iterm_session],
+                              capture_output=True, timeout=15).returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError(f"it2: {e}") from None
 
 
 def _check_uuid(session_id: str) -> None:
+    """Only the canonical form: `uuid.UUID` also takes braces, a `urn:` prefix and spaces around the id,
+    and the id goes into a shell command."""
     try:
-        uuid.UUID(session_id)
+        canonical = str(uuid.UUID(session_id)) == session_id
     except (ValueError, TypeError, AttributeError):
-        raise ValueError(f"invalid session id {session_id!r}") from None
+        canonical = False
+    if not canonical:
+        raise ValueError(f"invalid session id {session_id!r}")
 
 
 class Launcher:
@@ -86,7 +96,7 @@ class Launcher:
             if tab and self.tab_exists(tab):
                 self.run([IT2, "session", "focus", tab])
                 return "focused"
-            self.run(self._attach(info.cwd if info else "", session_id))
+            self.run(self._attach(info.cwd if info else "", shlex.quote(session_id)))
             return "attached"
         if is_live:   # it runs in a plain tab, not in the background
             if live is None or ":" not in live.iterm_session_id:
@@ -95,7 +105,7 @@ class Launcher:
             return "focused"
         if info is None:
             raise ValueError("session expired: its file was removed by Claude Code")
-        self.run(self._attach(info.cwd, session_id))   # the tab continues it in the background
+        self.run(self._attach(info.cwd, shlex.quote(session_id)))   # the tab continues it in the background
         return "resumed"
 
     def new_session(self, card: Card, empty: bool = False) -> None:

@@ -95,9 +95,11 @@ function sessionRows(card) {
     run("Session closed: its conversation is kept", "close", { session_id: s.id });
   };
   return h("div", { class: "sessions" }, list.map(s => h("div", { class: "sess" },
-    h("span", { class: "dot " + (s.state || (s.live ? "live" : "")) }),
-    h("a", { title: "Open this session in the terminal",
-             onclick: () => run("Session opened", "open", { session_id: s.id }).then(closeIfDone) },
+    h("span", { class: "dot " + (s.state || (s.live ? "live" : "")),
+                title: SESSION_WORD[s.state] || (s.state === "idle" ? "idle: its last turn is finished" : (s.live ? "open now" : "does not run")) }),
+    // A button, so that the keyboard reaches it: it looks like a link.
+    h("button", { type: "button", class: "open", title: "Open this session in the terminal",
+                  onclick: () => run("Session opened", "open", { session_id: s.id }).then(closeIfDone) },
       s.role || s.title || s.id.slice(0, 8)),
     SESSION_WORD[s.state] ? h("span", { class: "state " + s.state }, SESSION_WORD[s.state]) : null,
     s.closable ? h("button", { class: "close", title: "Close this session: it stops and frees its memory. The conversation is kept.",

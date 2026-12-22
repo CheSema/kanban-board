@@ -78,8 +78,11 @@ The user: "I want to keep them doing if I close tab." Claude Code has this funct
 - A background session does not run in a tab, so its hook has no `ITERM_SESSION_ID`. `Tabs` (`cache/session-tabs/<session id>`) holds the tab that last attached. The hook and "Open session" read it. When iTerm2 answers "No such session", the tab is closed and the record goes away.
 - `it2` finds a workgroup member only in the tab that it runs in, and it reads that tab from `TERM_SESSION_ID`. The board sets this variable for every call, so the call works from the hook of a background session.
 - The card shows what each session does: `working`, `waits for you`, or idle. A current session that waits for the user makes the card the user's move ("Answer the session"), unless the card is finished or put aside.
-- The board reads the session list at most once in 5 seconds. A failure shows in the error bar of the board, and the board works on without the states.
-- "Close" stops a background session (`claude stop`) and closes its tab. The conversation stays, and "Open session" continues it. The button is on the session line of the board card and of the card page; `board close <session>` does the same.
+- The board reads the session list at most once in 5 seconds, with a time limit of 10 seconds. Readers at the same time share one read. A failure shows in the error bar of the board, and the board works on without the states. "Open session" and "close all" need the list: they fail with the reason when it cannot be read.
+- A stopped background session stays in the list. `claude attach` starts it again by itself (measured 2026-12-18), so "Open session" attaches to it and does not use `--resume`.
+- The new session can show in the list a moment after `claude --bg` returns: `start` looks up to 10 times. A session that its card cannot link is stopped, and the error names it. Without this it would run on with no card.
+- "New session" is refused for 10 seconds after it opened a tab for the same card: a double click must not start two sessions.
+- "Close" stops a background session (`claude stop`) and closes its tab. The conversation stays, and "Open session" continues it. The button is on the session line of the board card and of the card page; `board close <session>` does the same. The board closes only a session that a card links.
 - "close all" at the end of the status line stops every background session that a card links (`board close --all`). It shows with the number of these sessions, and only while there are some. It asks first and says how many sessions work now. A session that no card links, and a session in a plain tab, stay.
 - The tab command is `board attach ...; board detached`. When `claude attach` ends (the session stopped, or the user detached), `board detached` takes the tab off the record. So "Open session" never focuses a tab that shows only a shell.
 
@@ -229,6 +232,7 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - 2026-12-18: "Close" and "Close sessions". The user: "we would need the buttons like close session if it runs in bg, also button close all sessions". "Close" does not remove the session from Claude Code's list (`claude rm`), because `rm` can delete the worktree of a session.
 - 2026-12-18: A member that is written to the settings while iTerm2 runs does not show until iTerm2 starts again. Seen with the Terminal member: it was in the settings for a day, and no tab had it, also not a tab that was opened after the change.
 - 2026-12-18: The first prompt of a review session. The user: "when opening a session for a review such a prompt is injected as the first". The text comes from the first prompts of the user's own review sessions.
+- 2026-12-22: A review of the session code by three reviewers. Fixed after it: a focus keeps no start claim; the id of a session must have the canonical form before it goes into the tab command; `it2` that does not answer is an error and not "the tab is gone"; "close all" fails when the session list cannot be read; a tab that does not close does not keep the other sessions running.
 
 ## Limits
 
@@ -241,6 +245,7 @@ It saves the old value in the cache folder of the board. Running it two times ch
 - The board cannot bring a session to the front when the session runs in a terminal without an iTerm2 session ID.
 - The environment of a background session is the one of Claude Code's background service. When another program starts the service first, the sessions get that environment. A session keeps the `TERM_SESSION_ID` of the tab that started the service, so an `it2 --peer-name` call from inside a session can address the wrong tab.
 - Not tested: a session after a restart of the Mac, and two tabs attached to one session.
+- `it2` answers with the same exit status for a closed tab and for another failure of the question. The board reads both as "the tab is closed" and opens a new tab.
 - "Waits for you" is Claude Code's state `blocked`. A new session without a first prompt has it too.
 - Every new session of a review card costs one review turn, also when the user wanted an empty session.
 - The first prompt can run before the card links the session. Then the card brief comes with the second prompt.

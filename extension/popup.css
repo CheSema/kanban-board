@@ -20,8 +20,9 @@ header a { font-weight: 700; color: var(--fg); text-decoration: none; }
 .next { font-weight: 600; }
 .sessions { margin: -2px 0 8px; }
 .sess { display: flex; gap: 6px; align-items: center; padding: 1px 0; }
-.sess a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.sess a:hover { text-decoration: underline; }
+.sess button.open { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  border: 0; background: none; color: inherit; padding: 0; text-align: left; }
+.sess button.open:hover, .sess button.open:focus-visible { text-decoration: underline; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
 .dot.live, .dot.idle { background: var(--green); }
 .dot.working { background: var(--accent); }

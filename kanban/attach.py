@@ -41,13 +41,25 @@ def prepare(paths: Paths, background: Background, cwd: str, session_id: Optional
         card = store.load(card_id)[0]
         prompt = None if empty else first_prompt(paths, card)
         listed = background.start(card.dir, session_name(card.id, card.title), prompt)
-        _link(store, card_id, listed.session_id, now or datetime.now(timezone.utc))
+        try:
+            _link(store, card_id, listed.session_id, now or datetime.now(timezone.utc))
+        except Exception as e:
+            # Without its link the session would run on with no card, and the next click would start
+            # a second one: stop it and say which one it was.
+            try:
+                background.stop(listed.session_id)
+                fate = "it was stopped"
+            except Exception as stop_error:
+                fate = f"and it could not be stopped ({stop_error}): `claude stop {listed.short}` stops it"
+            raise ValueError(f"session {listed.short} started, but card {card_id!r} could not link it ({e}); {fate}") from e
         return listed
     if not session_id:
         raise ValueError("attach: a session id or --card is required")
     listed = background.listing().get(session_id)
     if listed is None:
         return background.wake(cwd, session_id)
+    # A stopped background session is still in the list. `claude attach` starts it again by itself
+    # (measured 2026-12-18: stop, then attach: the session ran again under the same id), so no wake here.
     if not listed.background:
         raise ValueError("the session is open in another tab, not in the background")
     return listed

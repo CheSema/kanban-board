@@ -88,8 +88,10 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli("start", "t")[0], 0)
         self.assertEqual(self.launcher.started, ["t"])
         self.assertEqual(self.card("t").sessions, [])   # the tab links the session: only it knows the id
-        self.assertEqual(self.run_cli("start", "t", "--empty")[0], 0)
-        self.assertEqual(self.launcher.started, ["t", ("t", "empty")])
+        self.assertEqual(self.run_cli("start", "t", "--empty")[0], 1)          # at once: refused, as a double click is
+        self.run_cli("new", "U", "--kind", "fix", "--id", "u")
+        self.assertEqual(self.run_cli("start", "u", "--empty")[0], 0)
+        self.assertEqual(self.launcher.started, ["t", ("u", "empty")])
 
     def test_start_failure_is_reported(self):
         def boom(card, empty=False):
@@ -100,6 +102,32 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no window", err)
         self.assertEqual(self.card("t").sessions, [])
+
+    def test_detached_takes_this_tab_off_the_record(self):
+        from kanban.background import Tabs
+        from kanban.paths import Paths
+        sid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        Tabs(self.paths).set(sid, "TAB-1")
+        with mock.patch.object(Paths, "default", return_value=self.paths):
+            with mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "w0t1p0:OTHER"}):
+                self.assertEqual(self.run_cli("detached")[0], 0)
+            self.assertEqual(Tabs(self.paths).get(sid), "TAB-1")          # another tab: its record stays
+            with mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "w0t1p0:TAB-1"}):
+                self.assertEqual(self.run_cli("detached")[0], 0)
+            self.assertEqual(Tabs(self.paths).get(sid), "")
+            with mock.patch.dict(os.environ, {}, clear=True):               # not in iTerm2: nothing to do
+                self.assertEqual(self.run_cli("detached")[0], 0)
+
+    def test_attach_that_fails_says_why_in_the_tab_and_in_the_log(self):
+        from kanban import attach
+        from kanban.paths import Paths
+        with mock.patch.object(Paths, "default", return_value=self.paths), \
+                mock.patch.object(attach, "attach", side_effect=ValueError("claude not found")), \
+                mock.patch("sys.stdin.isatty", return_value=False):
+            code, _, err = self.run_cli("attach", "--card", "t")
+        self.assertEqual(code, 1)
+        self.assertIn("claude not found", err)
+        self.assertIn("attach t: claude not found", self.paths.hook_log.read_text())
 
     def test_close_needs_one_session_or_all(self):
         self.assertEqual(self.run_cli("close")[0], 1)

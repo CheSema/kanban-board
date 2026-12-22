@@ -122,6 +122,13 @@ class ActionsTest(unittest.TestCase):
         actions.mutate(store2, "test-card", lambda c: actions.move(c, "code"), NOW, by="refresher",
                        guard_since="2026-12-14T12:00:00Z")
         self.assertEqual(store2.load("test-card")[0].stage, "code")
+        # A move by the board counts as a change of someone else: it would hide an edit of the user from
+        # this check. The board waits with its moves while a refresh run works on the card.
+        store3 = Store(temp_paths(self))
+        store3.save(make_card(updated="2026-12-14T12:05:00Z", updated_by="board"), None)
+        with self.assertRaises(ConflictError):
+            actions.mutate(store3, "test-card", lambda c: actions.move(c, "code"), NOW, by="refresher",
+                           guard_since="2026-12-14T12:00:00Z")
 
     def test_mutate_sets_updated_and_detects_conflict(self):
         store = Store(temp_paths(self))

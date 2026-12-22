@@ -13,8 +13,11 @@ from tests.helpers import make_card, temp_paths
 
 
 class FakeLauncher:
+    def __init__(self):
+        self.started = []
+
     def new_session(self, card, empty=False):
-        pass
+        self.started.append((card.id, empty))
 
     def open_session(self, sid, info, live, is_live, listed=None, tab=""):
         return "resumed"
@@ -195,6 +198,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.post({"action": "move", "card": "test-card", "stage": "code"},
                                    token=self.token, origin=None)[0], 403)
         self.assertEqual(self.app.store.load("test-card")[0].stage, "backlog")
+
+    def test_session_actions_need_the_token_and_start_passes_empty(self):
+        for body in ({"action": "start", "card": "test-card"}, {"action": "close", "all": True},
+                     {"action": "close", "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}):
+            self.assertEqual(self.post(body)[0], 403)
+            self.assertEqual(self.post(body, token=self.token, origin="https://evil.example")[0], 403)
+        self.assertEqual(self.app.launcher.started, [])
+        status, _ = self.post({"action": "start", "card": "test-card", "empty": True}, token=self.token)
+        self.assertEqual((status, self.app.launcher.started), (200, [("test-card", True)]))
 
     def test_action_ok(self):
         status, body = self.post({"action": "move", "card": "test-card", "stage": "code"}, token=self.token)

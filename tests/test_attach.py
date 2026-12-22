@@ -31,6 +31,10 @@ class FakeBackground:
         self.calls.append(("wake", cwd, session_id))
         return self.listed
 
+    def stop(self, session_id):
+        self.calls.append(("stop", session_id))
+        return True
+
 
 class AttachTest(unittest.TestCase):
     def setUp(self):
@@ -79,6 +83,42 @@ class AttachTest(unittest.TestCase):
         self.run_attach(b, session_id=SID)
         self.assertEqual(b.calls, [])
         self.assertEqual(self.ran[0][1], ["/x/claude", "attach", "12ab34cd"])
+
+    def test_stopped_background_session_is_attached_as_it_is(self):
+        # Measured: `claude attach` starts a stopped background session again. No `--resume`, which could make a copy.
+        b = FakeBackground(listing={SID: Listed(session_id=SID, background=True, short="12ab34cd", state="stopped")})
+        self.run_attach(b, session_id=SID)
+        self.assertEqual(b.calls, [])
+        self.assertEqual(self.ran[0][1], ["/x/claude", "attach", "12ab34cd"])
+
+    def test_link_is_tried_again_when_the_card_changed_meanwhile(self):
+        from unittest import mock
+        from kanban import actions
+        from kanban.store import ConflictError
+        real, tries = actions.mutate, []
+
+        def flaky(*a, **k):
+            tries.append(1)
+            if len(tries) == 1:
+                raise ConflictError("the card changed")
+            return real(*a, **k)
+        with mock.patch.object(actions, "mutate", flaky):
+            self.run_attach(FakeBackground(), card_id="c1")
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(self.store.load("c1")[0].sessions[0].id, SID)
+
+    def test_session_that_the_card_cannot_link_is_stopped_and_named(self):
+        from unittest import mock
+        from kanban import actions
+        from kanban.store import ConflictError
+        b = FakeBackground()
+        with mock.patch.object(actions, "mutate", side_effect=ConflictError("the card changed")), \
+                self.assertRaises(ValueError) as ctx:
+            self.run_attach(b, card_id="c1")
+        # Without its link it would run on with no card, and the next click would start a second one.
+        self.assertEqual(b.calls[-1], ("stop", SID))
+        self.assertIn("12ab34cd", str(ctx.exception))
+        self.assertEqual((self.ran, self.later, self.store.load("c1")[0].sessions), ([], [], []))
 
     def test_session_that_does_not_run_is_woken_in_the_current_directory(self):
         b = FakeBackground()

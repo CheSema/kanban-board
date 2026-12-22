@@ -91,6 +91,8 @@ class RefresherTest(unittest.TestCase):
         self.card("fresh")                                                   # summary newer than its change
         self.card("old", summary_updated="2026-12-13T07:00:00Z", updated="2026-12-13T06:00:00Z")   # old, unchanged
         self.card("edited", updated="2026-12-14T09:10:00Z", updated_by="session")   # changed by a session
+        # A move by the board is no reason for a new summary: the PR change behind it is one already.
+        self.card("moved", updated="2026-12-14T09:10:00Z", updated_by="board")
         self.card("nosum", summary=None, summary_updated=None, summary_by=None)
         s = make_session(1)
         self.card("busy", sessions=[s])

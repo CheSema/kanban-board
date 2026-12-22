@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -34,10 +35,10 @@ def default_find_claude() -> Optional[str]:
     return local if os.access(local, os.X_OK) else None
 
 
-def run_claude(argv: list, cwd: Optional[str] = None) -> str:
+def run_claude(argv: list, cwd: Optional[str] = None, timeout: float = 60) -> str:
     try:
         # No input: `claude --bg <prompt>` adds what it reads from a pipe to the prompt.
-        return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=60, cwd=cwd,
+        return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=timeout, cwd=cwd,
                               stdin=subprocess.DEVNULL).stdout
     except subprocess.CalledProcessError as e:
         message = (e.stderr or e.stdout or "").strip() or f"exit status {e.returncode}"
@@ -74,10 +75,15 @@ def _listed(entry: dict) -> Optional[Listed]:
 
 
 class Background:
+    LIST_TIMEOUT = 10     # seconds for one reading of the list: every board request waits for it
+    LIST_TRIES = 10       # how often `start` looks for its new session in the list
+    LIST_WAIT = 0.3       # seconds between two looks
+
     def __init__(self, find_claude: Callable[[], Optional[str]] = default_find_claude,
-                 run: Callable[..., str] = run_claude):
+                 run: Callable[..., str] = run_claude, sleep: Callable[[float], None] = time.sleep):
         self.find_claude = find_claude
         self.run = run
+        self.sleep = sleep
 
     def _claude(self) -> str:
         path = self.find_claude()
@@ -88,7 +94,7 @@ class Background:
     def listing(self) -> dict:
         """Session id -> Listed, for every session Claude Code knows: running in a tab, in the
         background, and background sessions that ended but are not removed."""
-        out = self.run([self._claude(), "agents", "--json", "--all"])
+        out = self.run([self._claude(), "agents", "--json", "--all"], timeout=self.LIST_TIMEOUT)
         entries = json.loads(out or "[]")
         if not isinstance(entries, list):
             raise ValueError("claude agents --json: not a list")
@@ -106,10 +112,16 @@ class Background:
         m = STARTED_RE.search(out)
         if not m:
             raise ValueError(f"claude --bg did not report a session: {out.strip()[:200]}")
-        for listed in self.listing().values():
-            if listed.background and listed.short == m.group(1):
-                return listed
-        raise ValueError(f"claude --bg started {m.group(1)}, but claude agents does not list it")
+        # The session exists now. The list can be a moment behind: look again before giving up, because
+        # a session that is not found here runs on with no card and no tab.
+        for attempt in range(self.LIST_TRIES):
+            if attempt:
+                self.sleep(self.LIST_WAIT)
+            for listed in self.listing().values():
+                if listed.background and listed.short == m.group(1):
+                    return listed
+        raise ValueError(f"claude --bg started session {m.group(1)}, but claude agents does not list it. "
+                         f"It runs without a card: `claude stop {m.group(1)}` stops it")
 
     def wake(self, cwd: str, session_id: str) -> Listed:
         """Continue a session that does not run, in the background, under the same id."""
