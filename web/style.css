@@ -118,6 +118,7 @@ a.badge.source { color: var(--accent); border-color: var(--accent); text-decorat
 /* The status text gives way first: the buttons stay in one row as long as the text has 220px. */
 #refresher { margin-left: auto; color: var(--muted); font-size: 12px; flex: 0 100 auto; min-width: 220px; }
 header > button { flex: none; white-space: nowrap; }
+#refresher .close-detached { margin-top: 0; text-decoration: underline; padding: 0 2px; }
 .column.empty { min-width: 130px; width: 130px; }   /* still a drop target */
 .col-tools { display: flex; gap: 6px; align-items: center; }
 .sumtoggle { font-weight: normal; font-size: 11px; color: var(--muted); display: flex; gap: 2px; align-items: center; cursor: pointer; }

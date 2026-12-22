@@ -266,13 +266,16 @@ function closeDetached() {
   });
 }
 
-// The background sessions of the cards, at the end of the status line. "Close detached" in the header
-// shows only while there are such sessions.
+// The background sessions of the cards, at the end of the status line, with "close detached". The link
+// is quiet on purpose (user, 2026-12-22): it is a cleanup, not a main action. It shows only while
+// there are such sessions.
 function backgroundNodes() {
   const b = board.background;
-  document.getElementById("close-sessions").hidden = !(b && b.total);
   if (!b || !b.total) return [];
-  return [` · ${b.total} session${b.total === 1 ? "" : "s"} in background${b.working ? `, ${b.working} working` : ""}`];
+  return [` · ${b.total} session${b.total === 1 ? "" : "s"} in background${b.working ? `, ${b.working} working` : ""} `,
+    h("button", { type: "button", class: "small quiet close-detached", onclick: closeDetached,
+                  "data-help": "Close the detached sessions of your cards: the background sessions that no iTerm2 tab shows and that do nothing now. A session that you have open in a tab stays, and so does one that works. A closed session stops and frees its memory. Its conversation is kept, and “Open session” continues it." },
+      "close detached")];
 }
 
 function renderRefresher() {
@@ -650,7 +653,6 @@ document.getElementById("check-new").addEventListener("click", () =>
 document.getElementById("activity-open").addEventListener("click", () => { activityShown = ""; showActivity(); });
 document.getElementById("report-open").addEventListener("click", () => showReport());
 closeOnOutsideClick(document.getElementById("report"), () => document.getElementById("report").close());
-document.getElementById("close-sessions").addEventListener("click", closeDetached);
 document.getElementById("read-prs").addEventListener("click", () =>
   act("prs", {}).then(r => { if (r) toast("Reading every open PR and issue from GitHub; the board updates in about 15 seconds"); }));
 closeOnOutsideClick(document.getElementById("activity"), () => document.getElementById("activity").close());
